@@ -6,7 +6,6 @@
 var SAVE_KEY = 'snezhki-save';
 var SPEEDS = [7, 10, 14];               // conveyor speed, cells per second
 var SPEED_NAMES = ['Обычно', 'Быстро', 'Очень быстро'];
-var CAP = 5;                            // penguins on the conveyor at once
 var NSLOTS = 5;                         // waiting spots
 
 var save = (function () {
@@ -74,13 +73,13 @@ function genTry(n, seed) {
   var ri = function (a, b) { return a + Math.floor(R() * (b - a + 1)); };
   var rf = function (a, b) { return a + R() * (b - a); };
   var pick = function (arr) { return arr[Math.floor(R() * arr.length)]; };
-  var d = Math.min(1, (n - 1) / 150);               // difficulty 0..1, keeps growing until level 151
+  var d = Math.min(1, (n - 1) / 50);                // difficulty 0..1, keeps growing until level 51
   var W, H, nc;
-  if (n <= 3) { W = 8; H = 9; nc = n <= 2 ? 2 : 3; }
+  if (n <= 2) { W = 9; H = 10; nc = 2; }
   else {
-    W = clamp(8 + Math.round(d * 7) + ri(-1, 1), 8, 15);
-    H = clamp(W + ri(0, 3), 8, 18);
-    nc = n <= 10 ? 3 : clamp(3 + Math.round(d * 4) + ri(-1, 0), 3, 7);
+    W = clamp(10 + Math.round(d * 6) + ri(-1, 0), 10, 16);
+    H = clamp(W + ri(1, 4), 10, 20);
+    nc = n <= 5 ? 3 : clamp(3 + Math.round(d * 4) + ri(-1, 0), 3, 7);
   }
   var grid = new Array(W * H);
   var order = function () { return shuffle(range(nc), R); };
@@ -89,7 +88,7 @@ function genTry(n, seed) {
 
   var gens = {
     cells: function () {
-      var k = nc + ri(1, nc * 2), mirror = R() < 0.7, m = ri(0, 2), hw = mirror ? Math.ceil(W / 2) : W;
+      var k = nc + ri(1, Math.round(nc * (2 + 3 * d))), mirror = R() < 0.7, m = ri(0, 2), hw = mirror ? Math.ceil(W / 2) : W;
       var cols = shuffle(range(k).map(function (i) { return i % nc; }), R), pts = [];
       for (var i = 0; i < k; i++) pts.push([R() * hw, R() * H, cols[i]]);
       put(function (x, y) {
@@ -99,12 +98,12 @@ function genTry(n, seed) {
       });
     },
     rings: function () {
-      var cx = (W - 1) / 2 + rf(-1.5, 1.5), cy = (H - 1) / 2 + rf(-1.5, 1.5), m = ri(0, 2), band = rf(1, 2.4);
+      var cx = (W - 1) / 2 + rf(-1.5, 1.5), cy = (H - 1) / 2 + rf(-1.5, 1.5), m = ri(0, 2), band = rf(1, 2.4 - d);
       var o = order().concat(R() < 0.5 ? [ri(0, nc - 1)] : []);
       put(function (x, y) { return o[Math.floor(dist(m, x - cx, y - cy) / band) % o.length]; });
     },
     stripes: function () {
-      var a = pick([0, 45, 90, 135, rf(0, 180)]) * Math.PI / 180, w = rf(1, 2.6), zig = R() < 0.45 ? rf(0.8, 2.2) : 0, f = rf(0.5, 1.2);
+      var a = pick([0, 45, 90, 135, rf(0, 180)]) * Math.PI / 180, w = rf(1, 2.6 - 1.2 * d), zig = R() < 0.45 ? rf(0.8, 2.2) : 0, f = rf(0.5, 1.2);
       var o = order(), ca = Math.cos(a), sa = Math.sin(a);
       put(function (x, y) {
         var v = x * ca + y * sa + zig * Math.sin((-x * sa + y * ca) * f);
@@ -112,7 +111,7 @@ function genTry(n, seed) {
       });
     },
     noise: function () {
-      var s = rf(2.2, 4.5), gw = Math.ceil(W / s) + 2, gh = Math.ceil(H / s) + 2, g = [], mirror = R() < 0.5;
+      var s = rf(2, 4.5 - 2 * d), gw = Math.ceil(W / s) + 2, gh = Math.ceil(H / s) + 2, g = [], mirror = R() < 0.5;
       for (var i = 0; i < gw * gh; i++) g.push(R());
       var val = function (x, y) {
         if (mirror) x = Math.min(x, W - 1 - x);
@@ -128,7 +127,7 @@ function genTry(n, seed) {
       for (var j = 0; j < vals.length; j++) { var c = 0; while (c < th.length && vals[j] >= th[c]) c++; grid[j] = o[c]; }
     },
     tiles: function () {
-      var t = ri(2, 3), mx = R() < 0.7, my = R() < 0.5, memo = {};
+      var t = d > 0.5 && R() < 0.5 ? 1 : ri(2, 3), mx = R() < 0.7, my = R() < 0.5, memo = {};
       put(function (x, y) {
         var xx = mx ? Math.min(x, W - 1 - x) : x, yy = my ? Math.min(y, H - 1 - y) : y;
         var key = Math.floor(xx / t) + ',' + Math.floor(yy / t);
@@ -141,7 +140,7 @@ function genTry(n, seed) {
       if (!fits.length) { gens.cells(); return; }
       var sp = pick(fits).slice();
       if (R() < 0.5) sp = sp.map(function (r) { return r.split('').reverse().join(''); });
-      var bg = R() < 0.5 * (1 - d) ? null : pick(['cells', 'rings', 'stripes', 'noise', 'tiles']);
+      var bg = R() < 0.3 * (1 - d) ? null : pick(['cells', 'rings', 'stripes', 'noise', 'tiles']);
       if (bg) gens[bg](); else put(function () { return -1; });
       var letters = {}, o = order();
       var ox = Math.floor((W - sp[0].length) / 2) + (W - sp[0].length >= 2 ? ri(-1, 1) : 0);
@@ -155,12 +154,13 @@ function genTry(n, seed) {
       }
     }
   };
-  var kinds = n <= 3 ? ['stripes', 'rings', 'cells'] : ['cells', 'rings', 'stripes', 'noise', 'tiles', 'sprite', 'sprite'];
+  var kinds = n <= 2 ? ['stripes', 'rings', 'cells'] : d < 0.3 ? ['cells', 'rings', 'stripes', 'noise', 'tiles', 'sprite', 'sprite']
+    : ['cells', 'rings', 'rings', 'stripes', 'noise', 'noise', 'tiles', 'sprite', 'sprite'];
   gens[pick(kinds)]();
 
   // shape mask: sometimes the picture is not a full rectangle
   var cx = (W - 1) / 2, cy = (H - 1) / 2;
-  if (n > 5 && R() < 0.45) {
+  if (n > 3 && R() < 0.45) {
     var mask = pick(['circle', 'diamond', 'corners', 'holes', 'frame']);
     var cc = ri(2, 3), holes = {}, fw = ri(1, Math.max(1, Math.floor(W / 4))), fh = ri(1, Math.max(1, Math.floor(H / 4)));
     for (var y = 0; y < H; y++) for (var x = 0; x < W; x++) {
@@ -189,7 +189,7 @@ function genTry(n, seed) {
   grid = grid.map(function (c) { return c < 0 ? -1 : map[c]; });
 
   // penguins: every colour's blocks are split between several penguins
-  var sizes = d < 0.15 ? [5, 10, 10, 15] : d < 0.45 ? [10, 10, 15, 20, 25] : [10, 15, 20, 25, 30, 40];
+  var sizes = d < 0.1 ? [10, 15, 20] : d < 0.35 ? [15, 20, 25, 30] : [20, 25, 30, 40, 50];
   var pengs = [];
   used.forEach(function (c) {
     var T = count[c];
@@ -200,8 +200,9 @@ function genTry(n, seed) {
       T -= s;
     }
   });
-  var lanes = n <= 2 ? 2 : (d < 0.35 ? 3 : 4);
-  return { n: n, W: W, H: H, grid: grid, pengs: pengs, lanes: lanes };
+  var lanes = n <= 2 ? 2 : (d < 0.5 ? 3 : (R() < 0.5 ? 3 : 4));
+  var cap = n <= 3 ? 5 : d < 0.25 ? 4 : 3;      // penguins on the conveyor at once
+  return { n: n, W: W, H: H, grid: grid, pengs: pengs, lanes: lanes, cap: cap };
 }
 
 // ---------- game state ----------
@@ -256,7 +257,7 @@ function firstInLine(i) {
   return -1;
 }
 
-function hasRoom() { return G.belt.length + G.pending.length < CAP; }
+function hasRoom() { return G.belt.length + G.pending.length < G.lv.cap; }
 function entryFree() {
   for (var i = 0; i < G.belt.length; i++) if (G.belt[i].t < 1.1) return false;
   return true;
@@ -285,7 +286,7 @@ function enter(p) {
 }
 
 function updateBeltInfo() {
-  document.getElementById('beltInfo').textContent = G ? '🐧 ' + (G.belt.length + G.pending.length) + '/' + CAP : '';
+  document.getElementById('beltInfo').textContent = G ? '🐧 ' + (G.belt.length + G.pending.length) + '/' + G.lv.cap : '';
 }
 
 // ---------- simulation ----------
@@ -516,9 +517,8 @@ function render() {
   if (ctx.setLineDash) {
     ctx.save();
     ctx.setLineDash([cs * 0.35, cs * 0.65]);
-    var speed = SPEEDS[save.speed] || SPEEDS[1];
-    ctx.lineDashOffset = -((time * speed * cs) % cs);
-    ctx.lineWidth = Math.max(2, B * 0.12); ctx.strokeStyle = 'rgba(255,255,255,.22)';
+    ctx.lineDashOffset = -((time * 0.6 * cs) % cs);   // slow on purpose: only shows the direction
+    ctx.lineWidth = Math.max(2, B * 0.1); ctx.strokeStyle = 'rgba(255,255,255,.16)';
     // path drawn in travel direction: from bottom-left going right
     ctx.beginPath();
     ctx.moveTo(left, top + rh); ctx.lineTo(left + rw, top + rh); ctx.lineTo(left + rw, top); ctx.lineTo(left, top); ctx.closePath();
@@ -679,7 +679,7 @@ function showHelp() {
   show('<h2>Как играть</h2><p style="text-align:left">Нажмите на пингвина в очереди — он встанет на конвейер и поедет вокруг поля. ' +
     'По пути он кидает снежки в <b>первую</b> льдинку на своей линии, но только если она его цвета. Число на животе — сколько у него снежков.</p>' +
     '<p style="text-align:left">Если после круга снежки остались, пингвин встаёт на место ожидания — нажмите на него, чтобы отправить снова. ' +
-    'Мест всего ' + NSLOTS + ': если пингвину некуда встать, уровень проигран. На конвейере одновременно до ' + CAP + ' пингвинов.</p>' +
+    'Мест всего ' + NSLOTS + ': если пингвину некуда встать, уровень проигран. Сколько пингвинов может ехать по конвейеру одновременно, показано вверху (🐧 0/5).</p>' +
     '<p class="small" style="text-align:left">На компьютере: клавиши 1–4 — очереди, пробел — пауза, R — заново.</p>' +
     '<button class="btn main" id="b1">Понятно</button>', { b1: showMenu });
 }
