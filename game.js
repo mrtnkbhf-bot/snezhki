@@ -533,9 +533,10 @@ function layout() {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   fcv.width = cv.width; fcv.height = cv.height;
   fctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  var laneR = Math.min(32, w / NLANES * 0.3, h * 0.042);
-  var laneH = laneR * 5 + 12;
-  var ss = Math.min(50, (w - 24) / NSLOTS - 6, h * 0.07);
+  // hats in the queues and on the parking spots are the same size ("M": radius 26)
+  var laneR = Math.min(26, ((w - 16) / NSLOTS - 6 - 8) / 2, h * 0.034);
+  var laneH = laneR * 8 + 40;
+  var ss = laneR * 2 + 8;
   var slotH = ss + 18;
   var fh = h - laneH - slotH - 10;
   var B = 36, cs = 10;
@@ -551,9 +552,9 @@ function layout() {
   var sgap = 6, slotX = [], sx0 = (w - NSLOTS * ss - (NSLOTS - 1) * sgap) / 2;
   for (var i = 0; i < NSLOTS; i++) slotX.push(sx0 + ss / 2 + i * (ss + sgap));
   var laneY = slotY + ss / 2 + 14 + laneR;
-  var laneX = [], lsp = laneR * 2.55;
+  var laneX = [], lsp = laneR * 2 + 12;
   for (var j = 0; j < NLANES; j++) laneX.push(w / 2 + (j - (NLANES - 1) / 2) * lsp);
-  var used = laneY + laneR * 4 + 8, extra = Math.max(0, h - used);
+  var used = laneY + laneR * 7 + 40, extra = Math.max(0, h - used);
   fy += Math.round(extra * 0.35); slotY += extra * 0.55; laneY += extra * 0.7;
   LY = { w: w, h: h, cs: cs, B: B, off: off, fx: fx, fy: fy, ss: ss, slotX: slotX, slotY: slotY, laneR: laneR, laneX: laneX, laneY: laneY,
     lsp: lsp, pr: B * 0.42, span: (G.W + G.H) * cs / 2 };
@@ -632,32 +633,51 @@ function drawField() {
   for (var k = 0; k < G.grid.length; k++) if (G.grid[k] >= 0) drawBlock(fctx, k, G.grid[k]);
 }
 
-function drawPenguin(x, y, r, color, ammo, alpha) {
+function circle(x, y, r, fill) { ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fillStyle = fill; ctx.fill(); }
+function pompom(x, y, r) {
+  circle(x, y, r, '#ffffff');
+  for (var k = 0; k < 7; k++) { var a = k * 2.4; circle(x + Math.cos(a) * r * 0.45, y + Math.sin(a) * r * 0.45, r * 0.16, 'rgba(160,175,190,.45)'); }
+  ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(0,0,0,.15)'; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.stroke();
+}
+// A penguin seen from above: knitted hat in its colour, pompom, white number with a black outline.
+function drawHat(x, y, r, color, ammo, alpha) {
   var p = PAL[color];
+  ctx.globalAlpha = 0.35 * (alpha == null ? 1 : alpha); circle(x + r * 0.08, y + r * 0.12, r * 1.02, '#000');
   ctx.globalAlpha = alpha == null ? 1 : alpha;
-  ellipse(x, y + r * 0.05, r * 1.0, r * 1.02, p.d);
-  ellipse(x, y + r * 0.05, r * 0.92, r * 0.94, p.c);
-  ellipse(x - r * 0.28, y + r * 0.78, r * 0.2, r * 0.1, '#ff9d1c');
-  ellipse(x + r * 0.28, y + r * 0.78, r * 0.2, r * 0.1, '#ff9d1c');
-  ellipse(x, y + r * 0.05, r * 0.66, r * 0.8, '#1f2633');
-  ellipse(x, y + r * 0.22, r * 0.48, r * 0.58, '#ffffff');
-  ellipse(x - r * 0.18, y - r * 0.36, r * 0.1, r * 0.11, '#fff');
-  ellipse(x + r * 0.18, y - r * 0.36, r * 0.1, r * 0.11, '#fff');
-  ellipse(x - r * 0.16, y - r * 0.35, r * 0.05, r * 0.06, '#111');
-  ellipse(x + r * 0.2, y - r * 0.35, r * 0.05, r * 0.06, '#111');
-  ctx.beginPath(); ctx.moveTo(x - r * 0.12, y - r * 0.22); ctx.lineTo(x + r * 0.12, y - r * 0.22); ctx.lineTo(x, y - r * 0.06);
-  ctx.closePath(); ctx.fillStyle = '#ff9d1c'; ctx.fill();
-  ctx.beginPath(); ctx.arc(x, y - r * 0.52, r * 0.42, Math.PI, 0); ctx.closePath(); ctx.fillStyle = p.c; ctx.fill();
-  ctx.fillStyle = p.d; ctx.fillRect(x - r * 0.46, y - r * 0.56, r * 0.92, r * 0.13);
-  ellipse(x, y - r * 0.98, r * 0.13, r * 0.13, '#fff');
-  ctx.fillStyle = '#16324f';
-  var fs = Math.max(9, r * (ammo >= 10 ? 0.5 : 0.6));
-  ctx.font = '800 ' + fs + 'px system-ui,sans-serif';
-  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.fillText(String(ammo), x, y + r * 0.3);
+  circle(x, y, r, p.d);
+  circle(x, y, r * 0.82, p.c);
+  ctx.strokeStyle = 'rgba(0,0,0,.18)'; ctx.lineWidth = Math.max(1, r * 0.05);
+  ctx.beginPath();
+  for (var k = 0; k < 12; k++) {
+    var a = k * Math.PI / 6;
+    ctx.moveTo(x + Math.cos(a) * r * 0.3, y + Math.sin(a) * r * 0.3); ctx.lineTo(x + Math.cos(a) * r * 0.8, y + Math.sin(a) * r * 0.8);
+  }
+  ctx.stroke();
+  pompom(x, y - r * 0.78, r * 0.3);
+  var fs = Math.max(9, r * 0.8);
+  ctx.font = '900 ' + fs + 'px system-ui,"Segoe UI",sans-serif';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
+  ctx.lineWidth = Math.max(2.5, r * 0.15); ctx.strokeStyle = '#000';
+  ctx.strokeText(String(ammo), x, y + r * 0.06);
+  ctx.fillStyle = '#fff'; ctx.fillText(String(ammo), x, y + r * 0.06);
   ctx.globalAlpha = 1;
 }
-
+// Standing penguin, only as decoration beside the queues.
+function drawPenguin(x, y, r, color, flip) {
+  var p = PAL[color], sd = flip ? -1 : 1;
+  ellipse(x, y + r * 1.05, r * 0.7, r * 0.12, 'rgba(0,0,0,.3)');
+  ellipse(x - r * 0.3, y + r * 0.98, r * 0.24, r * 0.1, '#ff9d1c'); ellipse(x + r * 0.3, y + r * 0.98, r * 0.24, r * 0.1, '#ff9d1c');
+  ellipse(x + sd * r * 0.62, y + r * 0.2, r * 0.16, r * 0.42, '#1f2633');
+  ellipse(x, y + r * 0.15, r * 0.62, r * 0.88, '#1f2633');
+  ellipse(x, y + r * 0.32, r * 0.44, r * 0.64, '#fff');
+  ellipse(x - r * 0.18, y - r * 0.3, r * 0.1, r * 0.11, '#fff'); ellipse(x + r * 0.18, y - r * 0.3, r * 0.1, r * 0.11, '#fff');
+  ellipse(x - r * 0.16, y - r * 0.29, r * 0.05, r * 0.06, '#111'); ellipse(x + r * 0.2, y - r * 0.29, r * 0.05, r * 0.06, '#111');
+  ctx.beginPath(); ctx.moveTo(x - r * 0.12, y - r * 0.16); ctx.lineTo(x + r * 0.12, y - r * 0.16); ctx.lineTo(x, y); ctx.closePath(); ctx.fillStyle = '#ff9d1c'; ctx.fill();
+  ctx.beginPath(); ctx.arc(x, y - r * 0.5, r * 0.46, Math.PI, 0); ctx.closePath(); ctx.fillStyle = p.c; ctx.fill();
+  ctx.fillStyle = p.d; ctx.fillRect(x - r * 0.5, y - r * 0.55, r, r * 0.15);
+  pompom(x, y - r * 0.98, r * 0.17);
+  circle(x + sd * r * 0.75, y + r * 0.55, r * 0.17, '#fff');
+}
 function render() {
   if (!G || !LY) return;
   var w = LY.w, h = LY.h, cs = LY.cs, B = LY.B, o = LY.off;
@@ -710,12 +730,12 @@ function render() {
 
   var pr = LY.pr;
   G.belt.forEach(function (p) {
-    var pos = beltPos(p.u), bob = Math.sin(p.u * 60) * pr * 0.05, s = p.pop > 0 ? 1 + p.pop : 1;
-    drawPenguin(pos.x, pos.y + bob, pr * s, p.color, p.ammo);
+    var pos = beltPos(p.u), s = p.pop > 0 ? 1 + p.pop : 1;
+    drawHat(pos.x, pos.y, pr * s, p.color, p.ammo);
   });
   if (G.pending.length) {
     var e0 = LY.pts[0];
-    drawPenguin(e0.x, e0.y + pr * 0.2, pr * 0.8, G.pending[0].color, G.pending[0].ammo, 0.6);
+    drawHat(e0.x, e0.y, pr * 0.8, G.pending[0].color, G.pending[0].ammo, 0.6);
   }
 
   G.fx.forEach(function (f) {
@@ -736,7 +756,7 @@ function render() {
     ctx.lineWidth = 2; ctx.strokeStyle = full ? '#e8434b' : 'rgba(255,255,255,.18)'; ctx.stroke();
     if (p) {
       var shx = p.shake > 0 ? Math.sin(p.shake * 60) * 4 : 0;
-      drawPenguin(sx + shx, sy, ss * 0.4, p.color, p.ammo);
+      drawHat(sx + shx, sy, LY.laneR, p.color, p.ammo);
     }
   }
 
@@ -746,13 +766,22 @@ function render() {
     if (!lane.q.length) { ellipse(lx, ly, r, r, 'rgba(0,0,0,.12)'); continue; }
     var shk = lane.shake > 0 ? Math.sin(lane.shake * 60) * 5 : 0;
     for (var qi = Math.min(3, lane.q.length - 1); qi >= 1; qi--) {
-      drawPenguin(lx, ly + r * 0.3 + qi * r * 0.95, r * 0.72, lane.q[qi].color, lane.q[qi].ammo, 0.8);
+      drawHat(lx, ly + qi * (2 * r + 6), r, lane.q[qi].color, lane.q[qi].ammo);
     }
-    drawPenguin(lx + shk, ly, r, lane.q[0].color, lane.q[0].ammo);
+    drawHat(lx + shk, ly, r, lane.q[0].color, lane.q[0].ammo);
     if (lane.q.length > 4) {
       ctx.fillStyle = '#e6eaee'; ctx.font = '700 12px system-ui,sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText('+' + (lane.q.length - 4), lx, ly + r * 0.3 + 3 * r * 0.95 + r * 0.95);
+      ctx.fillText('+' + (lane.q.length - 4), lx, ly + 3 * (2 * r + 6) + r + 14);
     }
+  }
+  // decorative penguins beside the queues, so the theme stays visible
+  var qx0 = LY.laneX[0] - LY.laneR, dpr0 = Math.min(28, (qx0 - 8) / 1.15);
+  if (dpr0 >= 12) {
+    var dy0 = LY.laneY + LY.laneR * 0.6;
+    drawPenguin(dpr0 * 0.95 + 4, dy0 + dpr0, dpr0, 0, false);
+    drawPenguin(LY.w - dpr0 * 0.95 - 4, dy0 + dpr0, dpr0, 1, true);
+    drawPenguin(dpr0 * 0.95 + 4, dy0 + dpr0 * 3.6, dpr0 * 0.9, 11, false);
+    drawPenguin(LY.w - dpr0 * 0.95 - 4, dy0 + dpr0 * 3.6, dpr0 * 0.9, 6, true);
   }
 }
 
