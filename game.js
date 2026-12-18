@@ -557,7 +557,7 @@ function layout() {
   var used = laneY + laneR * 7 + 40, extra = Math.max(0, h - used);
   fy += Math.round(extra * 0.35); slotY += extra * 0.55; laneY += extra * 0.7;
   LY = { w: w, h: h, cs: cs, B: B, off: off, fx: fx, fy: fy, ss: ss, slotX: slotX, slotY: slotY, laneR: laneR, laneX: laneX, laneY: laneY,
-    lsp: lsp, pr: B * 0.47, span: (G.W + G.H) * cs / 2 };
+    lsp: lsp, pr: laneR /* conveyor hats: same size as in the queues */, span: (G.W + G.H) * cs / 2 };
   buildPath();
   drawField();
 }
