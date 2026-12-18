@@ -4,9 +4,11 @@
 
 // ---------- settings & progress ----------
 var SAVE_KEY = 'snezhki-save';
-var SPEEDS = [7, 10, 14];               // conveyor speed, cells per second
+var SPEEDS = [0.55, 0.85, 1.25];        // conveyor speed in "field sizes" per second (same feel on any field)
 var SPEED_NAMES = ['Обычно', 'Быстро', 'Очень быстро'];
 var NSLOTS = 5;                         // waiting spots
+var NLANES = 4;                         // queues
+var CAP = 5;                            // penguins on the conveyor at once
 
 var save = (function () {
   try { var s = JSON.parse(localStorage.getItem(SAVE_KEY)); if (s && s.max) return s; } catch (e) {}
@@ -16,17 +18,21 @@ function persist() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(save));
 
 // ---------- colours ----------
 var PAL = [
-  { c: '#e8434b', l: '#ff9ca0', d: '#9c1f27' }, // red
-  { c: '#2f7de1', l: '#8cc0ff', d: '#184a92' }, // blue
-  { c: '#35b357', l: '#95e8a8', d: '#1d7535' }, // green
-  { c: '#f6c21c', l: '#fff0a0', d: '#a77f00' }, // yellow
-  { c: '#9a4fd6', l: '#d0a6f4', d: '#5d248f' }, // purple
-  { c: '#ff8a1f', l: '#ffc98c', d: '#a85500' }, // orange
-  { c: '#ff5fa8', l: '#ffb3d6', d: '#ad2b67' }, // pink
-  { c: '#18bfc6', l: '#8af0f3', d: '#0a7c81' }  // teal
+  { c: '#e8434b', l: '#ff9ca0', d: '#9c1f27' }, // 0 red
+  { c: '#2f7de1', l: '#8cc0ff', d: '#184a92' }, // 1 blue
+  { c: '#35b357', l: '#95e8a8', d: '#1d7535' }, // 2 green
+  { c: '#f6c21c', l: '#fff0a0', d: '#a77f00' }, // 3 yellow
+  { c: '#9a4fd6', l: '#d0a6f4', d: '#5d248f' }, // 4 purple
+  { c: '#ff8a1f', l: '#ffc98c', d: '#a85500' }, // 5 orange
+  { c: '#ff5fa8', l: '#ffb3d6', d: '#ad2b67' }, // 6 pink
+  { c: '#18bfc6', l: '#8af0f3', d: '#0a7c81' }, // 7 teal
+  { c: '#dfe7f0', l: '#ffffff', d: '#aab8c8' }, // 8 snow
+  { c: '#343b4a', l: '#646e84', d: '#181c25' }, // 9 dark
+  { c: '#8a4b2a', l: '#c07a52', d: '#55290f' }  // 10 brown
 ];
+var Rd = 0, Bl = 1, Gr = 2, Ye = 3, Pu = 4, Or = 5, Pk = 6, Te = 7, Sn = 8, Dk = 9, Br = 10, BG = -2;
 
-// ---------- seeded random (levels are the same picture every time, but every level differs) ----------
+// ---------- seeded random ----------
 function mulberry32(a) {
   return function () {
     a |= 0; a = a + 0x6D2B79F5 | 0;
@@ -47,20 +53,96 @@ function shuffle(a, rnd) {
 }
 function range(n) { var a = []; for (var i = 0; i < n; i++) a.push(i); return a; }
 
-// ---------- pixel pictures ----------
-var SPRITES = [
-  ['....aaaa....', '..aaaaaaa..b', '.aaaaaaaaabb', 'aaccaaaaaabb', 'aaaaaaaaaabb', '.aaaaaaaaabb', '..aaaaaaa..b', '....aaaa....'],
-  ['.aaa...aaa.', 'aaaaa.aaaaa', 'aabaaaaaaaa', 'abaaaaaaaaa', 'aaaaaaaaaaa', '.aaaaaaaaa.', '..aaaaaaa..', '...aaaaa...', '....aaa....', '.....a.....'],
-  ['.....a.....', '....aaa....', '....aba....', 'aaaaabaaaaa', '.aaabbbaaa.', '..aaabaaa..', '...aaaaa...', '..aaaaaaa..', '..aaa.aaa..', '.aaa...aaa.', '.a.......a.'],
-  ['a....a....a', '.a...a...a.', '..a..a..a..', '...a.a.a...', '....aaa....', 'aaaaabaaaaa', '....aaa....', '...a.a.a...', '..a..a..a..', '.a...a...a.', 'a....a....a'],
-  ['...aaaaa...', '..aaaaaaa..', '.aabbabbaa.', '.abcbabcba.', '.abbbdbbba.', '.aabbbbbaa.', 'aaabbbbbaaa', 'aabbbbbbbaa', '.abbbbbbba.', '.abbbbbbba.', '..abbbbba..', '.dd.....dd.'],
-  ['.....a.....', '....aaa....', '...aaaaa...', '....aaa....', '...aabaa...', '..aaaaaaa..', '....aaa....', '..aaaaaaa..', '.aaaaabaaa.', 'aaaaaaaaaaa', '....cc.....', '....cc.....'],
-  ['...aaaaa...', '.aabaaabaa.', 'aaaaaaaaaaa', 'abaaabaaaba', 'aaaaaaaaaaa', '...ccccc...', '...ccccc...', '...ccbcc...', '...ccccc...'],
-  ['....aaaa....', '..aaaaaaaa..', '.aabaabaabaa', 'aaaaaaaaaaaa', 'abaabaabaaba', 'aaaaaaaaaaaa', 'aaaacccaaaaa', 'aaaacccaaaaa'],
-  ['..a.....a..', '..aa...aa..', '..aaaaaaa..', '.aabaaabaa.', '.aaaaaaaaa.', '.aaaacaaaa.', '..aaaaaaa..', '...aaaaa...'],
-  ['.....aa.....', '....abba....', '...abbbba...', '..abbccbba..', '.abbcddcbba.', '.abbcddcbba.', '..abbccbba..', '...abbbba...', '....abba....', '.....aa.....']
+// ---------- pictures (drawn from shapes, so they work at any field size) ----------
+function E(x, y, rx, ry, c) { return { t: 'e', x: x, y: y, rx: rx, ry: ry, c: c }; }
+function Hf(x, y, rx, ry, c) { return { t: 'h', x: x, y: y, rx: rx, ry: ry, c: c }; }   // upper half of an ellipse
+function Rc(x0, y0, x1, y1, c) { return { t: 'r', x0: x0, y0: y0, x1: x1, y1: y1, c: c }; }
+function Pg(c, p) { return { t: 'p', p: p, c: c }; }
+function sunRays(c) {
+  var out = [];
+  for (var k = 0; k < 10; k++) {
+    var a = k * Math.PI / 5;
+    out.push(Pg(c, [0.5 + Math.cos(a - 0.17) * 0.24, 0.5 + Math.sin(a - 0.17) * 0.24, 0.5 + Math.cos(a) * 0.46, 0.5 + Math.sin(a) * 0.46,
+      0.5 + Math.cos(a + 0.17) * 0.24, 0.5 + Math.sin(a + 0.17) * 0.24]));
+  }
+  return out;
+}
+function petals(c) {
+  var out = [];
+  for (var k = 0; k < 6; k++) { var a = k * Math.PI / 3; out.push(E(0.5 + Math.cos(a) * 0.13, 0.33 + Math.sin(a) * 0.13, 0.09, 0.09, c)); }
+  return out;
+}
+var SCENES = [
+  { name: 'penguin', bg: [Te, Bl, Pk, Gr], s: [
+    E(0.2, 0.6, 0.07, 0.18, Dk), E(0.8, 0.6, 0.07, 0.18, Dk),
+    E(0.5, 0.56, 0.3, 0.38, Dk), E(0.5, 0.64, 0.2, 0.27, Sn),
+    E(0.41, 0.35, 0.05, 0.06, Sn), E(0.59, 0.35, 0.05, 0.06, Sn), E(0.42, 0.36, 0.025, 0.03, Dk), E(0.58, 0.36, 0.025, 0.03, Dk),
+    Pg(Or, [0.43, 0.43, 0.57, 0.43, 0.5, 0.52]), Rc(0.25, 0.5, 0.75, 0.55, Rd), Rc(0.6, 0.5, 0.67, 0.68, Rd),
+    E(0.38, 0.94, 0.1, 0.04, Or), E(0.62, 0.94, 0.1, 0.04, Or)] },
+  { name: 'fish', easy: 1, bg: [Bl, Te, Sn], s: [
+    Pg(Or, [0.7, 0.5, 0.95, 0.27, 0.95, 0.73]), E(0.45, 0.5, 0.32, 0.21, Or), E(0.4, 0.5, 0.035, 0.2, Sn), E(0.56, 0.5, 0.035, 0.18, Sn),
+    E(0.26, 0.45, 0.045, 0.045, Dk), Pg(Ye, [0.38, 0.31, 0.55, 0.16, 0.6, 0.31]), E(0.85, 0.15, 0.03, 0.03, Sn), E(0.78, 0.08, 0.02, 0.02, Sn)] },
+  { name: 'snowman', bg: [Bl, Dk, Te], s: [
+    Rc(0, 0.9, 1, 1, Sn), E(0.5, 0.73, 0.25, 0.2, Sn), E(0.5, 0.45, 0.18, 0.15, Sn), E(0.5, 0.22, 0.13, 0.11, Sn),
+    Rc(0.39, 0.02, 0.61, 0.13, Dk), Rc(0.33, 0.11, 0.67, 0.15, Dk), Pg(Or, [0.5, 0.21, 0.5, 0.26, 0.67, 0.24]),
+    E(0.45, 0.19, 0.02, 0.02, Dk), E(0.55, 0.19, 0.02, 0.02, Dk), E(0.5, 0.42, 0.025, 0.025, Dk), E(0.5, 0.5, 0.025, 0.025, Dk),
+    Rc(0.36, 0.31, 0.64, 0.35, Rd), Rc(0.55, 0.31, 0.6, 0.44, Rd), Rc(0.08, 0.42, 0.32, 0.445, Br), Rc(0.68, 0.42, 0.92, 0.445, Br)] },
+  { name: 'tree', bg: [Dk, Bl, Te], s: [
+    Pg(Gr, [0.5, 0.07, 0.24, 0.38, 0.76, 0.38]), Pg(Gr, [0.5, 0.24, 0.17, 0.62, 0.83, 0.62]), Pg(Gr, [0.5, 0.44, 0.09, 0.87, 0.91, 0.87]),
+    Rc(0.44, 0.86, 0.56, 0.98, Br), Pg(Ye, [0.5, 0.0, 0.44, 0.11, 0.56, 0.11]),
+    E(0.42, 0.5, 0.035, 0.035, Rd), E(0.6, 0.66, 0.035, 0.035, Ye), E(0.44, 0.76, 0.035, 0.035, Bl), E(0.57, 0.33, 0.03, 0.03, Rd),
+    E(0.3, 0.8, 0.035, 0.035, Pu), E(0.7, 0.8, 0.035, 0.035, Rd), E(0.36, 0.62, 0.03, 0.03, Ye)] },
+  { name: 'house', bg: [Bl, Te], s: [
+    Rc(0, 0.86, 1, 1, Sn), Rc(0.66, 0.16, 0.75, 0.36, Br), Rc(0.2, 0.45, 0.8, 0.88, Ye), Pg(Rd, [0.1, 0.47, 0.5, 0.14, 0.9, 0.47]),
+    Rc(0.43, 0.62, 0.57, 0.88, Br), Rc(0.25, 0.55, 0.38, 0.68, Te), Rc(0.62, 0.55, 0.75, 0.68, Te), E(0.13, 0.13, 0.08, 0.08, Ye)] },
+  { name: 'sun', easy: 1, bg: [Bl, Te, Pk], s: sunRays(Or).concat([E(0.5, 0.5, 0.26, 0.26, Ye),
+    E(0.42, 0.45, 0.035, 0.045, Dk), E(0.58, 0.45, 0.035, 0.045, Dk), Rc(0.4, 0.58, 0.6, 0.61, Dk), E(0.35, 0.55, 0.05, 0.03, Pk), E(0.65, 0.55, 0.05, 0.03, Pk)]) },
+  { name: 'heart', easy: 1, bg: [Pk, Sn, Pu], s: [
+    E(0.33, 0.36, 0.2, 0.19, Rd), E(0.67, 0.36, 0.2, 0.19, Rd), Pg(Rd, [0.135, 0.42, 0.865, 0.42, 0.5, 0.88]), E(0.3, 0.3, 0.07, 0.05, Sn)] },
+  { name: 'mushroom', easy: 1, bg: [Gr, Te, Bl], s: [
+    Rc(0, 0.9, 1, 1, Gr), Rc(0.38, 0.5, 0.62, 0.9, Sn), Hf(0.5, 0.52, 0.42, 0.38, Rd),
+    E(0.35, 0.33, 0.06, 0.05, Sn), E(0.6, 0.25, 0.07, 0.06, Sn), E(0.72, 0.42, 0.05, 0.04, Sn), E(0.25, 0.46, 0.04, 0.035, Sn)] },
+  { name: 'flower', bg: [Bl, Te, Sn], s: [
+    Rc(0.48, 0.45, 0.52, 0.96, Gr), E(0.37, 0.75, 0.11, 0.045, Gr), E(0.63, 0.66, 0.11, 0.045, Gr)].concat(petals(Pk), [E(0.5, 0.33, 0.08, 0.08, Ye)]) },
+  { name: 'igloo', bg: [Bl, Dk], s: [
+    Rc(0, 0.8, 1, 1, Sn), Hf(0.5, 0.8, 0.4, 0.45, Sn), Rc(0.13, 0.7, 0.87, 0.715, Te), Rc(0.18, 0.58, 0.82, 0.595, Te),
+    Rc(0.3, 0.47, 0.7, 0.485, Te), Hf(0.5, 0.8, 0.11, 0.17, Dk), E(0.8, 0.15, 0.05, 0.05, Ye)] },
+  { name: 'whale', bg: [Te, Sn], s: [
+    Pg(Bl, [0.72, 0.55, 0.96, 0.35, 0.93, 0.66]), E(0.43, 0.6, 0.35, 0.22, Bl), E(0.43, 0.7, 0.27, 0.1, Sn), E(0.24, 0.55, 0.03, 0.03, Dk),
+    Rc(0.37, 0.22, 0.4, 0.38, Sn), E(0.31, 0.2, 0.07, 0.04, Sn), E(0.46, 0.2, 0.07, 0.04, Sn)] },
+  { name: 'icecream', easy: 1, bg: [Te, Bl, Pu], s: [
+    Pg(Or, [0.32, 0.5, 0.68, 0.5, 0.5, 0.96]), E(0.5, 0.46, 0.2, 0.12, Pk), E(0.41, 0.34, 0.15, 0.12, Sn), E(0.59, 0.31, 0.15, 0.12, Br), E(0.5, 0.17, 0.055, 0.055, Rd)] },
+  { name: 'moon', bg: [Dk, Pu, Bl], s: [
+    E(0.45, 0.47, 0.31, 0.31, Ye), E(0.6, 0.38, 0.27, 0.27, BG), E(0.8, 0.72, 0.03, 0.03, Ye), E(0.86, 0.2, 0.025, 0.025, Sn),
+    E(0.2, 0.88, 0.03, 0.03, Sn), E(0.7, 0.9, 0.025, 0.025, Ye)] },
+  { name: 'rocket', bg: [Dk, Pu], s: [
+    Pg(Rd, [0.36, 0.55, 0.36, 0.8, 0.18, 0.86]), Pg(Rd, [0.64, 0.55, 0.64, 0.8, 0.82, 0.86]), Pg(Or, [0.41, 0.78, 0.59, 0.78, 0.5, 0.99]),
+    Pg(Ye, [0.45, 0.78, 0.55, 0.78, 0.5, 0.9]), E(0.5, 0.47, 0.15, 0.33, Sn), Pg(Rd, [0.37, 0.27, 0.63, 0.27, 0.5, 0.04]),
+    E(0.5, 0.44, 0.07, 0.07, Bl), E(0.18, 0.2, 0.025, 0.025, Ye), E(0.85, 0.35, 0.025, 0.025, Sn)] },
+  { name: 'bear', bg: [Gr, Te, Pk], s: [
+    E(0.28, 0.22, 0.11, 0.11, Br), E(0.72, 0.22, 0.11, 0.11, Br), E(0.28, 0.22, 0.055, 0.055, Or), E(0.72, 0.22, 0.055, 0.055, Or),
+    E(0.5, 0.52, 0.33, 0.31, Br), E(0.5, 0.63, 0.15, 0.11, Or), E(0.5, 0.57, 0.055, 0.04, Dk), E(0.39, 0.43, 0.035, 0.04, Dk), E(0.61, 0.43, 0.035, 0.04, Dk)] },
+  { name: 'boat', bg: [Te, Bl], s: [
+    Rc(0, 0.76, 1, 1, Bl), Pg(Br, [0.18, 0.7, 0.82, 0.7, 0.71, 0.83, 0.29, 0.83]), Rc(0.49, 0.18, 0.52, 0.7, Dk),
+    Pg(Sn, [0.53, 0.2, 0.53, 0.66, 0.8, 0.66]), Pg(Rd, [0.48, 0.3, 0.48, 0.66, 0.24, 0.66]), E(0.14, 0.14, 0.08, 0.08, Ye)] },
+  { name: 'balloons', bg: [Te, Bl, Sn], s: [
+    Rc(0.33, 0.5, 0.345, 0.95, Dk), Rc(0.6, 0.45, 0.615, 0.95, Dk), Rc(0.47, 0.6, 0.485, 0.95, Dk),
+    E(0.33, 0.35, 0.15, 0.18, Rd), E(0.61, 0.3, 0.15, 0.18, Ye), E(0.48, 0.47, 0.14, 0.17, Pu), E(0.28, 0.29, 0.03, 0.04, Sn)] }
 ];
 
+function inShape(sh, u, v) {
+  if (sh.t === 'e') { var a = (u - sh.x) / sh.rx, b = (v - sh.y) / sh.ry; return a * a + b * b <= 1; }
+  if (sh.t === 'h') { if (v > sh.y) return false; var a2 = (u - sh.x) / sh.rx, b2 = (v - sh.y) / sh.ry; return a2 * a2 + b2 * b2 <= 1; }
+  if (sh.t === 'r') return u >= sh.x0 && u <= sh.x1 && v >= sh.y0 && v <= sh.y1;
+  var p = sh.p, inside = false;
+  for (var i = 0, j = p.length - 2; i < p.length; j = i, i += 2) {
+    var xi = p[i], yi = p[i + 1], xj = p[j], yj = p[j + 1];
+    if (((yi > v) !== (yj > v)) && (u < (xj - xi) * (v - yi) / (yj - yi) + xi)) inside = !inside;
+  }
+  return inside;
+}
+
+// ---------- level generator ----------
 function genLevel(n) {
   for (var attempt = 0; ; attempt++) {
     var lv = genTry(n, hash(n * 7 + attempt * 101 + 13));
@@ -73,45 +155,42 @@ function genTry(n, seed) {
   var ri = function (a, b) { return a + Math.floor(R() * (b - a + 1)); };
   var rf = function (a, b) { return a + R() * (b - a); };
   var pick = function (arr) { return arr[Math.floor(R() * arr.length)]; };
-  var d = Math.min(1, (n - 1) / 50);                // difficulty 0..1, keeps growing until level 51
-  var W, H, nc;
-  if (n <= 2) { W = 9; H = 10; nc = 2; }
-  else {
-    W = clamp(10 + Math.round(d * 6) + ri(-1, 0), 10, 16);
-    H = clamp(W + ri(1, 4), 10, 20);
-    nc = n <= 5 ? 3 : clamp(3 + Math.round(d * 4) + ri(-1, 0), 3, 7);
-  }
-  var grid = new Array(W * H);
-  var order = function () { return shuffle(range(nc), R); };
+  var d = Math.min(1, (n - 1) / 60);                // difficulty 0..1, grows until level 61
+  var W, H;
+  if (n <= 2) { W = 14; H = 14; }
+  else { W = clamp(Math.round(14 + d * 24) + ri(-2, 2), 12, 40); H = clamp(W + ri(0, 3), 12, 42); }
+  var maxC = n <= 2 ? 3 : n <= 6 ? 4 : clamp(4 + Math.round(d * 4), 4, 8);
+  var sc = W / 14;                                  // pattern scale follows the field size
+  var grid = new Array(W * H), bgc = -1;
   var put = function (fn) { for (var y = 0; y < H; y++) for (var x = 0; x < W; x++) grid[y * W + x] = fn(x, y); };
   var dist = function (m, dx, dy) { dx = Math.abs(dx); dy = Math.abs(dy); return m === 0 ? Math.sqrt(dx * dx + dy * dy) : m === 1 ? dx + dy : Math.max(dx, dy); };
+  var cols = function (k) { return shuffle(range(PAL.length), R).slice(0, k); };
 
-  var gens = {
-    cells: function () {
-      var k = nc + ri(1, Math.round(nc * (2 + 3 * d))), mirror = R() < 0.7, m = ri(0, 2), hw = mirror ? Math.ceil(W / 2) : W;
-      var cols = shuffle(range(k).map(function (i) { return i % nc; }), R), pts = [];
-      for (var i = 0; i < k; i++) pts.push([R() * hw, R() * H, cols[i]]);
+  var abstract = {
+    cells: function (o) {
+      var k = o.length + ri(1, Math.round(o.length * (2 + 3 * d))), mirror = R() < 0.7, m = ri(0, 2), hw = mirror ? Math.ceil(W / 2) : W;
+      var cc = shuffle(range(k).map(function (i) { return o[i % o.length]; }), R), pts = [];
+      for (var i = 0; i < k; i++) pts.push([R() * hw, R() * H, cc[i]]);
       put(function (x, y) {
         var xx = mirror ? Math.min(x, W - 1 - x) : x, best = 1e9, c = 0;
         for (var i = 0; i < k; i++) { var dd = dist(m, xx - pts[i][0], y - pts[i][1]); if (dd < best) { best = dd; c = pts[i][2]; } }
         return c;
       });
     },
-    rings: function () {
-      var cx = (W - 1) / 2 + rf(-1.5, 1.5), cy = (H - 1) / 2 + rf(-1.5, 1.5), m = ri(0, 2), band = rf(1, 2.4 - d);
-      var o = order().concat(R() < 0.5 ? [ri(0, nc - 1)] : []);
+    rings: function (o) {
+      var cx = (W - 1) / 2 + rf(-2, 2) * sc, cy = (H - 1) / 2 + rf(-2, 2) * sc, m = ri(0, 2), band = rf(1, 2.4 - d) * sc;
       put(function (x, y) { return o[Math.floor(dist(m, x - cx, y - cy) / band) % o.length]; });
     },
-    stripes: function () {
-      var a = pick([0, 45, 90, 135, rf(0, 180)]) * Math.PI / 180, w = rf(1, 2.6 - 1.2 * d), zig = R() < 0.45 ? rf(0.8, 2.2) : 0, f = rf(0.5, 1.2);
-      var o = order(), ca = Math.cos(a), sa = Math.sin(a);
+    stripes: function (o) {
+      var a = pick([0, 45, 90, 135, rf(0, 180)]) * Math.PI / 180, w = rf(1, 2.6 - 1.2 * d) * sc, zig = R() < 0.45 ? rf(0.8, 2.2) * sc : 0, f = rf(0.5, 1.2) / sc;
+      var ca = Math.cos(a), sa = Math.sin(a);
       put(function (x, y) {
         var v = x * ca + y * sa + zig * Math.sin((-x * sa + y * ca) * f);
-        return o[((Math.floor(v / w) % nc) + nc) % nc];
+        return o[((Math.floor(v / w) % o.length) + o.length) % o.length];
       });
     },
-    noise: function () {
-      var s = rf(2, 4.5 - 2 * d), gw = Math.ceil(W / s) + 2, gh = Math.ceil(H / s) + 2, g = [], mirror = R() < 0.5;
+    noise: function (o) {
+      var s = rf(2, 4.5 - 2 * d) * sc, gw = Math.ceil(W / s) + 2, gh = Math.ceil(H / s) + 2, g = [], mirror = R() < 0.5;
       for (var i = 0; i < gw * gh; i++) g.push(R());
       var val = function (x, y) {
         if (mirror) x = Math.min(x, W - 1 - x);
@@ -122,91 +201,113 @@ function genTry(n, seed) {
       };
       var vals = [];
       for (var y = 0; y < H; y++) for (var x = 0; x < W; x++) vals.push(val(x, y));
-      var sorted = vals.slice().sort(function (p, q) { return p - q; }), o = order();
-      var th = range(nc - 1).map(function (i) { return sorted[Math.floor((i + 1) * vals.length / nc)]; });
+      var sorted = vals.slice().sort(function (p, q) { return p - q; });
+      var th = range(o.length - 1).map(function (i) { return sorted[Math.floor((i + 1) * vals.length / o.length)]; });
       for (var j = 0; j < vals.length; j++) { var c = 0; while (c < th.length && vals[j] >= th[c]) c++; grid[j] = o[c]; }
     },
-    tiles: function () {
-      var t = d > 0.5 && R() < 0.5 ? 1 : ri(2, 3), mx = R() < 0.7, my = R() < 0.5, memo = {};
+    tiles: function (o) {
+      var t = Math.max(1, Math.round(rf(1, 3) * sc * (1 - 0.5 * d))), mx = R() < 0.7, my = R() < 0.5, memo = {};
       put(function (x, y) {
         var xx = mx ? Math.min(x, W - 1 - x) : x, yy = my ? Math.min(y, H - 1 - y) : y;
         var key = Math.floor(xx / t) + ',' + Math.floor(yy / t);
-        if (memo[key] === undefined) memo[key] = ri(0, nc - 1);
+        if (memo[key] === undefined) memo[key] = pick(o);
         return memo[key];
       });
-    },
-    sprite: function () {
-      var fits = SPRITES.filter(function (s) { return s[0].length <= W && s.length <= H; });
-      if (!fits.length) { gens.cells(); return; }
-      var sp = pick(fits).slice();
-      if (R() < 0.5) sp = sp.map(function (r) { return r.split('').reverse().join(''); });
-      var bg = R() < 0.3 * (1 - d) ? null : pick(['cells', 'rings', 'stripes', 'noise', 'tiles']);
-      if (bg) gens[bg](); else put(function () { return -1; });
-      var letters = {}, o = order();
-      var ox = Math.floor((W - sp[0].length) / 2) + (W - sp[0].length >= 2 ? ri(-1, 1) : 0);
-      var oy = Math.floor((H - sp.length) / 2) + (H - sp.length >= 2 ? ri(-1, 1) : 0);
-      ox = clamp(ox, 0, W - sp[0].length); oy = clamp(oy, 0, H - sp.length);
-      for (var y = 0; y < sp.length; y++) for (var x = 0; x < sp[y].length; x++) {
-        var ch = sp[y][x];
-        if (ch === '.') continue;
-        if (letters[ch] === undefined) letters[ch] = o[Object.keys(letters).length % nc];
-        grid[(y + oy) * W + x + ox] = letters[ch];
-      }
     }
   };
-  var kinds = n <= 2 ? ['stripes', 'rings', 'cells'] : d < 0.3 ? ['cells', 'rings', 'stripes', 'noise', 'tiles', 'sprite', 'sprite']
-    : ['cells', 'rings', 'rings', 'stripes', 'noise', 'noise', 'tiles', 'sprite', 'sprite'];
-  gens[pick(kinds)]();
 
-  // shape mask: sometimes the picture is not a full rectangle
-  var cx = (W - 1) / 2, cy = (H - 1) / 2;
-  if (n > 3 && R() < 0.45) {
-    var mask = pick(['circle', 'diamond', 'corners', 'holes', 'frame']);
-    var cc = ri(2, 3), holes = {}, fw = ri(1, Math.max(1, Math.floor(W / 4))), fh = ri(1, Math.max(1, Math.floor(H / 4)));
-    for (var y = 0; y < H; y++) for (var x = 0; x < W; x++) {
-      var dx = Math.abs(x - cx) / (W / 2), dy = Math.abs(y - cy) / (H / 2), cut = false;
-      if (mask === 'circle') cut = dx * dx + dy * dy > 1.08;
-      else if (mask === 'diamond') cut = dx + dy > 1.3;
-      else if (mask === 'corners') cut = Math.min(x, W - 1 - x) + Math.min(y, H - 1 - y) < cc;
-      else if (mask === 'frame') cut = Math.abs(x - cx) < fw && Math.abs(y - cy) < fh;
-      else { var key = Math.min(x, W - 1 - x) + ',' + y; if (holes[key] === undefined) holes[key] = R() < 0.07; cut = holes[key]; }
-      if (cut) grid[y * W + x] = -1;
+  function scene(list) {
+    var sc0 = pick(list), mirror = R() < 0.5, s = rf(0.84, 1), dx = rf(-0.06, 0.06), dy = rf(-0.04, 0.04);
+    var sub = {};                                        // some colours are swapped for variety
+    bgc = pick(sc0.bg);
+    var colorOf = function (c) {
+      if (c === BG) return bgc;
+      if (sub[c] === undefined) {
+        sub[c] = c;
+        if (R() < 0.3) { var alt = ri(0, PAL.length - 1); if (alt !== bgc) sub[c] = alt; }
+        if (sub[c] === bgc) sub[c] = c === bgc ? Sn : c;
+      }
+      return sub[c];
+    };
+    // background: plain, or with a pattern on harder levels
+    var bgMode = n <= 3 ? 0 : R() < 0.35 + d * 0.4 ? ri(1, 3) : 0, bg2 = pick([Sn, Bl, Te, Pk, Ye, Pu].filter(function (c) { return c !== bgc; }));
+    var stw = Math.max(1, Math.round(rf(1, 2.5) * sc)), dots = rf(0.02, 0.06);
+    put(function (x, y) {
+      var u = ((x + 0.5) / W - 0.5 - dx) / s + 0.5, v = ((y + 0.5) / H - 0.5 - dy) / s + 0.5;
+      if (mirror) u = 1 - u;
+      var c = -1;
+      for (var i = 0; i < sc0.s.length; i++) if (inShape(sc0.s[i], u, v)) c = colorOf(sc0.s[i].c);
+      if (c >= 0) return c;
+      if (bgMode === 1) return Math.floor((x + y) / stw) % 2 ? bg2 : bgc;
+      if (bgMode === 2) return (Math.floor(x / stw) + Math.floor(y / stw)) % 2 ? bg2 : bgc;
+      if (bgMode === 3) return R() < dots ? bg2 : bgc;
+      return bgc;
+    });
+    // dark outline around the figure on bigger fields: looks like pixel art and adds layers
+    if (W >= 18 && R() < 0.65) {
+      var oc = bgc === Dk ? Br : Dk, copy = grid.slice();
+      var isBg = function (k) { var c = copy[k]; return c === bgc || (bgMode && c === bg2); };
+      for (var y = 0; y < H; y++) for (var x = 0; x < W; x++) {
+        var k = y * W + x;
+        if (isBg(k)) continue;
+        if ((x > 0 && isBg(k - 1)) || (x < W - 1 && isBg(k + 1)) || (y > 0 && isBg(k - W)) || (y < H - 1 && isBg(k + W))) grid[k] = oc;
+      }
     }
   }
-  if (R() < 0.5) { // random vertical flip for more variety
-    for (var yy = 0; yy < H / 2 | 0; yy++) for (var xx = 0; xx < W; xx++) {
-      var a = yy * W + xx, b = (H - 1 - yy) * W + xx, t = grid[a]; grid[a] = grid[b]; grid[b] = t;
-    }
+
+  var easy = SCENES.filter(function (s) { return s.easy; });
+  if (n <= 2) { if (R() < 0.6) scene(easy); else abstract.stripes(cols(2)); }
+  else if (R() < 0.65) scene(n <= 8 ? easy.concat(SCENES.slice(0, 3)) : SCENES);
+  else abstract[pick(['cells', 'rings', 'stripes', 'noise', 'tiles'])](cols(clamp(2 + Math.round(d * 4) + ri(-1, 1), 2, maxC)));
+
+  // limit the number of colours on early levels
+  var count = function () { var c = {}; grid.forEach(function (v) { if (v >= 0) c[v] = (c[v] || 0) + 1; }); return c; };
+  var cnt = count(), used = Object.keys(cnt).map(Number).sort(function (a, b) { return cnt[b] - cnt[a]; });
+  if (used.length > maxC) {
+    var keep = used.slice(0, maxC), remap = {};
+    used.slice(maxC).forEach(function (c) { remap[c] = keep[1 + Math.floor(R() * (keep.length - 1))]; });
+    grid = grid.map(function (v) { return remap[v] !== undefined ? remap[v] : v; });
+    cnt = count(); used = keep;
   }
+  if (used.length < 2) return null;
+  if (bgc < 0 || !cnt[bgc]) bgc = used[0];
 
-  // colours actually used -> real palette entries
-  var count = {}, total = 0;
-  grid.forEach(function (c) { if (c >= 0) { count[c] = (count[c] || 0) + 1; total++; } });
-  var used = Object.keys(count).map(Number);
-  if (total < 24 || used.length < Math.min(2, nc)) return null;
-  var pal = shuffle(range(PAL.length), R).slice(0, used.length), map = {};
-  used.forEach(function (c, i) { map[c] = pal[i]; });
-  grid = grid.map(function (c) { return c < 0 ? -1 : map[c]; });
-
-  // penguins: every colour's blocks are split between several penguins
-  var sizes = d < 0.1 ? [10, 15, 20] : d < 0.35 ? [15, 20, 25, 30] : [20, 25, 30, 40, 50];
-  var pengs = [];
+  // make every colour's block count a multiple of 10 by moving a few edge blocks to/from the background
+  var nb = function (k, col) {
+    var x = k % W, y = (k / W) | 0;
+    return (x > 0 && grid[k - 1] === col) || (x < W - 1 && grid[k + 1] === col) || (y > 0 && grid[k - W] === col) || (y < H - 1 && grid[k + W] === col);
+  };
   used.forEach(function (c) {
-    var T = count[c];
-    while (T > 0) {
-      var s = pick(sizes);
-      if (s >= T || T - s < 5) s = T;
-      pengs.push({ color: map[c], ammo: s });
-      T -= s;
-    }
+    if (c === bgc) return;
+    var r = cnt[c] % 10;
+    if (!r) return;
+    var shrink = r <= 5 && cnt[c] > 10, need = shrink ? r : 10 - r, from = shrink ? c : bgc, to = shrink ? bgc : c;
+    // prefer cells touching the other colour (barely visible), otherwise any cell
+    var near = [], any = [];
+    for (var k = 0; k < grid.length; k++) if (grid[k] === from) (nb(k, to) ? near : any).push(k);
+    var cand = shuffle(near, R).concat(shuffle(any, R));
+    for (var i = 0; i < need && i < cand.length; i++) grid[cand[i]] = to;
   });
-  var lanes = n <= 2 ? 2 : (d < 0.5 ? 3 : (R() < 0.5 ? 3 : 4));
-  var cap = n <= 3 ? 5 : d < 0.25 ? 4 : 3;      // penguins on the conveyor at once
-  return { n: n, W: W, H: H, grid: grid, pengs: pengs, lanes: lanes, cap: cap };
+  cnt = count();
+
+  // penguins: a fixed set for the level (numbers mostly 10..50); the order is shuffled on every attempt
+  var sizes = d < 0.15 ? [10, 20, 20] : d < 0.45 ? [10, 20, 30, 30] : [20, 30, 40, 50, 50];
+  var pengs = [];
+  Object.keys(cnt).map(Number).forEach(function (c) {
+    var r = cnt[c] % 10, T = cnt[c] - r, mine = [];
+    while (T > 0) { var s = Math.min(pick(sizes), T); mine.push({ color: c, ammo: s }); T -= s; }
+    if (r) {                      // the rare odd number: added to one penguin (only the background colour, normally)
+      var small = mine.filter(function (q) { return q.ammo <= 40; });
+      if (small.length) pick(small).ammo += r; else mine.push({ color: c, ammo: r });
+    }
+    pengs = pengs.concat(mine);
+  });
+  return { n: n, W: W, H: H, grid: grid, pengs: pengs };
 }
 
 // ---------- game state ----------
 var cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+var fcv = document.createElement('canvas'), fctx = fcv.getContext('2d');   // the ice field is drawn once, then only changed cells
 var G = null, LY = null, paused = true, time = 0;
 
 function startLevel(n) {
@@ -223,7 +324,7 @@ function startLevel(n) {
   dealLanes();
   document.getElementById('lvl').textContent = 'Уровень ' + n;
   layout();
-  updateBeltInfo();
+  updateInfo();
 }
 
 // The order of penguins is new on every attempt (Math.random, not the level seed).
@@ -232,10 +333,9 @@ function dealLanes() {
   for (var tries = 0; tries < 40; tries++) {
     var p = shuffle(lv.pengs.map(function (q) { return { color: q.color, ammo: q.ammo }; }), Math.random);
     var lanes = [];
-    for (var i = 0; i < lv.lanes; i++) lanes.push([]);
-    p.forEach(function (q, i) { lanes[i % lv.lanes].push(q); });
+    for (var i = 0; i < NLANES; i++) lanes.push([]);
+    p.forEach(function (q, i) { lanes[i % NLANES].push(q); });
     best = lanes;
-    // fair start: at least one front penguin can hit something right away
     var ok = lanes.some(function (l) { return l.length && canHitNow(l[0].color); });
     if (ok) break;
   }
@@ -247,7 +347,7 @@ function canHitNow(color) {
   return false;
 }
 
-// Perimeter cell i -> the line of grid cells it looks along (from the edge inwards).
+// Perimeter cell i -> first block along its line (from the edge inwards).
 function firstInLine(i) {
   var W = G.W, H = G.H, x, y, k;
   if (i < W) { x = i; for (y = H - 1; y >= 0; y--) { k = y * W + x; if (G.grid[k] >= 0) return k; } }
@@ -257,12 +357,13 @@ function firstInLine(i) {
   return -1;
 }
 
-function hasRoom() { return G.belt.length + G.pending.length < G.lv.cap; }
 function entryFree() {
-  for (var i = 0; i < G.belt.length; i++) if (G.belt[i].t < 1.1) return false;
+  var gap = LY.pr * 2.1 / LY.total;
+  for (var i = 0; i < G.belt.length; i++) if (G.belt[i].u < gap) return false;
   return true;
 }
 
+function hasRoom() { return G.belt.length + G.pending.length < CAP; }
 function sendLane(li) {
   if (!G || G.state !== 'play' || paused) return;
   var lane = G.lanes[li];
@@ -279,52 +380,57 @@ function sendSlot(si) {
   enter(p);
 }
 function enter(p) {
-  p.t = 0; p.cell = -1; p.shake = 0; p.pop = 0;
-  if (entryFree() && !G.pending.length) G.belt.push(p); else G.pending.push(p);
+  p.u = 0; p.next = 0; p.shake = 0; p.pop = 0;
+  if (!G.pending.length && entryFree()) G.belt.push(p); else G.pending.push(p);
   G.moves++;
-  updateBeltInfo();
+  updateInfo();
 }
 
-function updateBeltInfo() {
-  document.getElementById('beltInfo').textContent = G ? '🐧 ' + (G.belt.length + G.pending.length) + '/' + G.lv.cap : '';
+function updateInfo() {
+  if (!G) return;
+  document.getElementById('beltInfo').textContent = 'Конвейер ' + (G.belt.length + G.pending.length) + '/' + CAP;
 }
 
 // ---------- simulation ----------
 function update(dt) {
-  var speed = SPEEDS[save.speed] || SPEEDS[1];
+  var du = (SPEEDS[save.speed] || SPEEDS[1]) * LY.span * dt / LY.total;
   var changed = false;
-  while (G.pending.length && entryFree()) { G.belt.push(G.pending.shift()); changed = true; }
+  while (G.pending.length && entryFree()) { G.belt.push(G.pending.shift()); }
   for (var b = 0; b < G.belt.length; b++) {
     var p = G.belt[b];
-    p.t += speed * dt;
-    while (p.cell < Math.floor(p.t) && p.cell < G.P - 1 && p.ammo > 0) {
-      p.cell++;
-      throwAt(p, p.cell);
-    }
+    p.u += du;
+    while (p.next < G.P && p.u >= LY.cellU[p.next] && p.ammo > 0) { throwAt(p, p.next); p.next++; }
     if (p.ammo <= 0) {               // all snowballs thrown: penguin is done
-      puff(beltPos(p.t), '#ffffff', 8);
+      puff(beltPos(p.u), '#ffffff', 8);
       G.belt.splice(b--, 1); changed = true;
       continue;
     }
-    if (p.t >= G.P) {                 // full lap with snowballs left -> waiting spot
+    if (p.u >= 1) {                   // full lap with snowballs left -> waiting spot
       G.belt.splice(b--, 1); changed = true;
       var free = G.slots.indexOf(null);
       if (free < 0) { lose(p); return; }
       p.shake = 0; G.slots[free] = p;
     }
   }
-  if (changed) updateBeltInfo();
+  if (changed) updateInfo();
   if (G.left === 0 && G.shots.length === 0 && G.state === 'play') { G.state = 'won'; G.endT = 0.55; }
+}
+
+function cellRect(k) {
+  var x = k % G.W, y = (k / G.W) | 0, cs = LY.cs;
+  var x0 = Math.round(LY.fx + x * cs), y0 = Math.round(LY.fy + y * cs);
+  return { x: x0, y: y0, w: Math.round(LY.fx + (x + 1) * cs) - x0, h: Math.round(LY.fy + (y + 1) * cs) - y0 };
 }
 
 function throwAt(p, i) {
   var k = firstInLine(i);
   if (k < 0 || G.grid[k] !== p.color) return;
-  G.grid[k] = -1; G.ghost[k] = p.color; G.left--; p.ammo--; p.pop = 0.15;
-  var from = beltPos(i), x = k % G.W, y = (k / G.W) | 0;
-  var to = { x: LY.fx + (x + 0.5) * LY.cs, y: LY.fy + (y + 0.5) * LY.cs };
+  G.grid[k] = -1; G.ghost[k] = p.color; G.left--; p.ammo--; p.pop = 0.12;
+  var r = cellRect(k);
+  fctx.clearRect(r.x, r.y, r.w, r.h);
+  var from = LY.pts[LY.cellPt[i]], to = { x: r.x + r.w / 2, y: r.y + r.h / 2 };
   var dist = Math.sqrt((to.x - from.x) * (to.x - from.x) + (to.y - from.y) * (to.y - from.y));
-  G.shots.push({ from: from, to: to, k: k, color: p.color, t: 0, dur: 0.06 + dist / (LY.cs * 40) });
+  G.shots.push({ from: from, to: to, k: k, color: p.color, t: 0, dur: 0.05 + dist / (LY.span * 2.5) });
 }
 
 function stepFx(dt) {
@@ -349,27 +455,27 @@ function stepFx(dt) {
 }
 
 function shatter(pt, color) {
-  var cs = LY.cs;
-  for (var i = 0; i < 7; i++) {
+  if (G.fx.length > 260) return;
+  var cs = Math.max(LY.cs, 7);
+  for (var i = 0; i < 5; i++) {
     var a = Math.random() * Math.PI * 2, v = cs * (2 + Math.random() * 4);
-    G.fx.push({ x: pt.x, y: pt.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - cs * 2, g: cs * 14, life: 0.45 + Math.random() * 0.2,
-      max: 0.6, size: cs * (0.15 + Math.random() * 0.18), col: PAL[color].c, rot: Math.random() * 6, vr: (Math.random() - 0.5) * 12, sq: true });
+    G.fx.push({ x: pt.x, y: pt.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - cs * 2, g: cs * 14, life: 0.4 + Math.random() * 0.2,
+      max: 0.6, size: cs * (0.2 + Math.random() * 0.2), col: PAL[color].c, rot: Math.random() * 6, vr: (Math.random() - 0.5) * 12, sq: true });
   }
-  puff(pt, '#ffffff', 4);
+  puff(pt, '#ffffff', 2);
 }
 function puff(pt, col, n) {
-  var cs = LY.cs;
+  var cs = Math.max(LY.cs, 7);
   for (var i = 0; i < n; i++) {
     var a = Math.random() * Math.PI * 2, v = cs * (1 + Math.random() * 2.5);
     G.fx.push({ x: pt.x, y: pt.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, g: 0, life: 0.35 + Math.random() * 0.2, max: 0.55,
-      size: cs * (0.1 + Math.random() * 0.12), col: col, rot: 0, vr: 0, sq: false });
+      size: cs * (0.12 + Math.random() * 0.12), col: col, rot: 0, vr: 0, sq: false });
   }
 }
 
 function lose(p) {
   G.state = 'lost';
-  G.lostP = p;
-  updateBeltInfo();
+  updateInfo();
   showLose();
 }
 function win() {
@@ -387,113 +493,125 @@ function layout() {
   var dpr = window.devicePixelRatio || 1, w = cv.clientWidth, h = cv.clientHeight;
   cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  var nl = G.lanes.length;
-  var laneR = Math.min(36, w / nl * 0.3, h * 0.05);
+  fcv.width = cv.width; fcv.height = cv.height;
+  fctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  var laneR = Math.min(34, w / NLANES * 0.3, h * 0.048);
   var laneH = laneR * 2 + laneR * 0.7 * 2 * 1.5 + 22;
-  var ss = Math.min(54, (w - 24) / NSLOTS - 8, h * 0.075);
+  var ss = Math.min(50, (w - 24) / NSLOTS - 6, h * 0.07);
   var slotH = ss + 18;
   var fh = h - laneH - slotH - 10;
   var B = 36, cs = 10;
   for (var pass = 0; pass < 2; pass++) {
-    cs = Math.floor(Math.min((w - 2 * (B + 4) - 8) / G.W, (fh - 2 * (B + 4)) / G.H));
-    cs = Math.max(8, cs);
+    cs = Math.min((w - 2 * (B + 4) - 8) / G.W, (fh - 2 * (B + 4)) / G.H);
+    cs = Math.max(4, cs);
     B = clamp(cs * 1.75, 34, 48);
   }
   var off = 4 + B / 2;
   var fx = Math.round((w - G.W * cs) / 2), fy = Math.round(8 + B + 4 + (fh - 2 * (B + 4) - G.H * cs) / 2);
   var fieldBottom = fy + G.H * cs + 4 + B;
   var slotY = fieldBottom + 10 + ss / 2;
-  var slotX = [], gap = (w - NSLOTS * ss) / (NSLOTS + 1);
-  for (var i = 0; i < NSLOTS; i++) slotX.push(gap + ss / 2 + i * (ss + gap));
+  var sgap = 6, slotX = [], sx0 = (w - NSLOTS * ss - (NSLOTS - 1) * sgap) / 2;
+  for (var i = 0; i < NSLOTS; i++) slotX.push(sx0 + ss / 2 + i * (ss + sgap));
   var laneY = slotY + ss / 2 + 14 + laneR;
   var laneX = [];
-  for (var j = 0; j < nl; j++) laneX.push((j + 0.5) * w / nl);
-  // spread leftover height so nothing is crammed at the top
+  for (var j = 0; j < NLANES; j++) laneX.push((j + 0.5) * w / NLANES);
   var used = laneY + laneR + laneR * 0.7 * 3.4 + 8, extra = Math.max(0, h - used);
   fy += Math.round(extra * 0.35); slotY += extra * 0.55; laneY += extra * 0.7;
-  LY = { w: w, h: h, cs: cs, B: B, off: off, fx: fx, fy: fy, ss: ss, slotX: slotX, slotY: slotY, laneR: laneR, laneX: laneX, laneY: laneY };
+  LY = { w: w, h: h, cs: cs, B: B, off: off, fx: fx, fy: fy, ss: ss, slotX: slotX, slotY: slotY, laneR: laneR, laneX: laneX, laneY: laneY,
+    pr: B * 0.42, span: (G.W + G.H) * cs / 2 };
+  buildPath();
+  drawField();
 }
 
-// position along the conveyor (t in cells, 0 = start at bottom-left, goes right, up, left, down)
+// The conveyor is one closed path: corner, bottom cells, corner, right cells, corner, top, corner, left, back to start.
+// Penguins move along it at the same speed everywhere (corners included).
 function cellCenter(i) {
   var W = G.W, H = G.H, cs = LY.cs, o = LY.off;
-  i = ((i % G.P) + G.P) % G.P;
   if (i < W) return { x: LY.fx + (i + 0.5) * cs, y: LY.fy + H * cs + o };
   if (i < W + H) return { x: LY.fx + W * cs + o, y: LY.fy + (H - 1 - (i - W) + 0.5) * cs };
   if (i < 2 * W + H) return { x: LY.fx + (W - 1 - (i - W - H) + 0.5) * cs, y: LY.fy - o };
   return { x: LY.fx - o, y: LY.fy + (i - 2 * W - H + 0.5) * cs };
 }
-function corner(k) { // corners in travel order: bottom-right, top-right, top-left, bottom-left
-  var o = LY.off, r = LY.fx + G.W * LY.cs + o, l = LY.fx - o, b = LY.fy + G.H * LY.cs + o, t = LY.fy - o;
-  return [{ x: r, y: b }, { x: r, y: t }, { x: l, y: t }, { x: l, y: b }][k];
-}
-function beltPos(t) {
-  var i = Math.floor(t), f = t - i, a = cellCenter(i), b;
-  var W = G.W, H = G.H;
-  var ends = [W - 1, W + H - 1, 2 * W + H - 1, G.P - 1];
-  var k = ends.indexOf(i);
-  if (k >= 0) { // turn through the corner instead of cutting across it
-    var c = corner(k);
-    if (k === 3 && i === G.P - 1) b = c; else b = cellCenter(i + 1);
-    if (f < 0.5) return { x: a.x + (c.x - a.x) * f * 2, y: a.y + (c.y - a.y) * f * 2 };
-    return { x: c.x + (b.x - c.x) * (f - 0.5) * 2, y: c.y + (b.y - c.y) * (f - 0.5) * 2 };
+function buildPath() {
+  var W = G.W, H = G.H, o = LY.off;
+  var l = LY.fx - o, r = LY.fx + W * LY.cs + o, t = LY.fy - o, b = LY.fy + H * LY.cs + o;
+  var pts = [{ x: l, y: b }], cellPt = [];
+  for (var i = 0; i < G.P; i++) {
+    if (i === W) pts.push({ x: r, y: b });
+    if (i === W + H) pts.push({ x: r, y: t });
+    if (i === 2 * W + H) pts.push({ x: l, y: t });
+    cellPt.push(pts.length); pts.push(cellCenter(i));
   }
-  b = cellCenter(i + 1);
+  pts.push({ x: l, y: b });
+  var cum = [0];
+  for (var k = 1; k < pts.length; k++) cum.push(cum[k - 1] + Math.sqrt(Math.pow(pts[k].x - pts[k - 1].x, 2) + Math.pow(pts[k].y - pts[k - 1].y, 2)));
+  var total = cum[cum.length - 1];
+  LY.pts = pts; LY.cum = cum; LY.total = total; LY.cellPt = cellPt;
+  LY.cellU = cellPt.map(function (pi) { return cum[pi] / total; });
+}
+function beltPos(u) {
+  var s = clamp(u, 0, 1) * LY.total, cum = LY.cum, lo = 0, hi = cum.length - 1;
+  while (hi - lo > 1) { var mid = (lo + hi) >> 1; if (cum[mid] <= s) lo = mid; else hi = mid; }
+  var a = LY.pts[lo], b = LY.pts[hi], seg = cum[hi] - cum[lo], f = seg > 0 ? (s - cum[lo]) / seg : 0;
   return { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f };
 }
 
 // ---------- drawing ----------
-function rrect(x, y, w, h, r) {
+function rrect(c, x, y, w, h, r) {
   r = Math.min(r, w / 2, h / 2);
-  ctx.beginPath();
-  ctx.moveTo(x + r, y); ctx.lineTo(x + w - r, y); ctx.quadraticCurveTo(x + w, y, x + w, y + r);
-  ctx.lineTo(x + w, y + h - r); ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-  ctx.lineTo(x + r, y + h); ctx.quadraticCurveTo(x, y + h, x, y + h - r);
-  ctx.lineTo(x, y + r); ctx.quadraticCurveTo(x, y, x + r, y); ctx.closePath();
+  c.beginPath();
+  c.moveTo(x + r, y); c.lineTo(x + w - r, y); c.quadraticCurveTo(x + w, y, x + w, y + r);
+  c.lineTo(x + w, y + h - r); c.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  c.lineTo(x + r, y + h); c.quadraticCurveTo(x, y + h, x, y + h - r);
+  c.lineTo(x, y + r); c.quadraticCurveTo(x, y, x + r, y); c.closePath();
 }
 function ellipse(x, y, rx, ry, col) {
   ctx.beginPath(); ctx.save(); ctx.translate(x, y); ctx.scale(rx, ry); ctx.arc(0, 0, 1, 0, Math.PI * 2); ctx.restore();
   ctx.fillStyle = col; ctx.fill();
 }
 
-function drawBlock(x, y, cs, color) {
-  var p = PAL[color];
-  rrect(x + 1, y + 1, cs - 2, cs - 2, cs * 0.2);
-  ctx.fillStyle = p.c; ctx.fill();
-  ctx.lineWidth = 1; ctx.strokeStyle = p.d; ctx.stroke();
-  ctx.globalAlpha = 0.55;
-  rrect(x + 2.5, y + 2.5, cs - 5, cs * 0.38, cs * 0.15);
-  ctx.fillStyle = p.l; ctx.fill();
-  ctx.globalAlpha = 0.9;
-  ctx.fillStyle = '#fff';
-  ctx.fillRect(x + cs * 0.22, y + cs * 0.2, cs * 0.2, Math.max(1, cs * 0.09));
-  ctx.globalAlpha = 1;
+function drawBlock(c, k, color) {
+  var p = PAL[color], r = cellRect(k), x = r.x, y = r.y, w = r.w, h = r.h;
+  if (w < 11) {                                         // small cells: simple and fast
+    c.fillStyle = p.d; c.fillRect(x + 0.5, y + 0.5, w - 1, h - 1);
+    c.fillStyle = p.c; c.fillRect(x + 0.5, y + 0.5, w - 1, h - 1.6);
+    c.fillStyle = p.l; c.fillRect(x + 1.2, y + 1.2, w - 2.4, Math.max(1, h * 0.25));
+    return;
+  }
+  rrect(c, x + 1, y + 1, w - 2, h - 2, w * 0.2);
+  c.fillStyle = p.c; c.fill();
+  c.lineWidth = 1; c.strokeStyle = p.d; c.stroke();
+  c.globalAlpha = 0.55;
+  rrect(c, x + 2.5, y + 2.5, w - 5, h * 0.38, w * 0.15);
+  c.fillStyle = p.l; c.fill();
+  c.globalAlpha = 0.9;
+  c.fillStyle = '#fff';
+  c.fillRect(x + w * 0.22, y + h * 0.2, w * 0.2, Math.max(1, h * 0.09));
+  c.globalAlpha = 1;
+}
+function drawField() {
+  fctx.clearRect(0, 0, LY.w, LY.h);
+  for (var k = 0; k < G.grid.length; k++) if (G.grid[k] >= 0) drawBlock(fctx, k, G.grid[k]);
 }
 
 function drawPenguin(x, y, r, color, ammo, alpha) {
   var p = PAL[color];
   ctx.globalAlpha = alpha == null ? 1 : alpha;
-  // coloured base so the colour is easy to see
-  ellipse(x, y + r * 0.05, r * 1.0, r * 1.02, p.c);
-  ellipse(x, y + r * 0.05, r * 0.86, r * 0.88, p.l);
-  // feet
+  ellipse(x, y + r * 0.05, r * 1.0, r * 1.02, p.d);
+  ellipse(x, y + r * 0.05, r * 0.92, r * 0.94, p.c);
   ellipse(x - r * 0.28, y + r * 0.78, r * 0.2, r * 0.1, '#ff9d1c');
   ellipse(x + r * 0.28, y + r * 0.78, r * 0.2, r * 0.1, '#ff9d1c');
-  // body & belly
   ellipse(x, y + r * 0.05, r * 0.66, r * 0.8, '#1f2633');
   ellipse(x, y + r * 0.22, r * 0.48, r * 0.58, '#ffffff');
-  // eyes & beak
   ellipse(x - r * 0.18, y - r * 0.36, r * 0.1, r * 0.11, '#fff');
   ellipse(x + r * 0.18, y - r * 0.36, r * 0.1, r * 0.11, '#fff');
   ellipse(x - r * 0.16, y - r * 0.35, r * 0.05, r * 0.06, '#111');
   ellipse(x + r * 0.2, y - r * 0.35, r * 0.05, r * 0.06, '#111');
   ctx.beginPath(); ctx.moveTo(x - r * 0.12, y - r * 0.22); ctx.lineTo(x + r * 0.12, y - r * 0.22); ctx.lineTo(x, y - r * 0.06);
   ctx.closePath(); ctx.fillStyle = '#ff9d1c'; ctx.fill();
-  // hat in the penguin's colour
   ctx.beginPath(); ctx.arc(x, y - r * 0.52, r * 0.42, Math.PI, 0); ctx.closePath(); ctx.fillStyle = p.c; ctx.fill();
   ctx.fillStyle = p.d; ctx.fillRect(x - r * 0.46, y - r * 0.56, r * 0.92, r * 0.13);
   ellipse(x, y - r * 0.98, r * 0.13, r * 0.13, '#fff');
-  // number of snowballs
   ctx.fillStyle = '#16324f';
   var fs = Math.max(9, r * (ammo >= 10 ? 0.5 : 0.6));
   ctx.font = '800 ' + fs + 'px system-ui,sans-serif';
@@ -509,67 +627,59 @@ function render() {
 
   // conveyor track
   var left = LY.fx - o, top = LY.fy - o, rw = G.W * cs + 2 * o, rh = G.H * cs + 2 * o;
-  rrect(left, top, rw, rh, B * 0.45);
+  rrect(ctx, left, top, rw, rh, B * 0.45);
   ctx.lineWidth = B; ctx.strokeStyle = '#3c5878'; ctx.stroke();
   ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(255,255,255,.18)';
-  rrect(left - B / 2 + 1, top - B / 2 + 1, rw + B - 2, rh + B - 2, B * 0.8); ctx.stroke();
-  // moving marks show the direction
-  if (ctx.setLineDash) {
+  rrect(ctx, left - B / 2 + 1, top - B / 2 + 1, rw + B - 2, rh + B - 2, B * 0.8); ctx.stroke();
+  if (ctx.setLineDash) {        // slow marks: they only show the direction
     ctx.save();
-    ctx.setLineDash([cs * 0.35, cs * 0.65]);
-    ctx.lineDashOffset = -((time * 0.6 * cs) % cs);   // slow on purpose: only shows the direction
+    var m = 14;
+    ctx.setLineDash([m * 0.4, m * 0.6]);
+    ctx.lineDashOffset = -((time * 8) % m);
     ctx.lineWidth = Math.max(2, B * 0.1); ctx.strokeStyle = 'rgba(255,255,255,.16)';
-    // path drawn in travel direction: from bottom-left going right
     ctx.beginPath();
     ctx.moveTo(left, top + rh); ctx.lineTo(left + rw, top + rh); ctx.lineTo(left + rw, top); ctx.lineTo(left, top); ctx.closePath();
     ctx.stroke();
     ctx.restore();
   }
-  // start marker
-  var st = cellCenter(0);
+  var st = LY.pts[0];
   ctx.fillStyle = 'rgba(255,255,255,.55)';
-  ctx.beginPath(); ctx.moveTo(st.x - cs * 0.9, st.y - B * 0.28); ctx.lineTo(st.x - cs * 0.9 + B * 0.3, st.y); ctx.lineTo(st.x - cs * 0.9, st.y + B * 0.28); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(st.x - B * 0.15, st.y - B * 0.28); ctx.lineTo(st.x + B * 0.2, st.y); ctx.lineTo(st.x - B * 0.15, st.y + B * 0.28); ctx.fill();
 
   // ice field
-  rrect(LY.fx - 3, LY.fy - 3, G.W * cs + 6, G.H * cs + 6, 8);
-  ctx.fillStyle = 'rgba(255,255,255,.65)'; ctx.fill();
-  for (var y = 0; y < G.H; y++) for (var x = 0; x < G.W; x++) {
-    var k = y * G.W + x, c = G.grid[k];
-    if (c < 0 && G.ghost[k] !== undefined) c = G.ghost[k];
-    if (c >= 0) drawBlock(LY.fx + x * cs, LY.fy + y * cs, cs, c);
-  }
+  rrect(ctx, LY.fx - 3, LY.fy - 3, G.W * cs + 6, G.H * cs + 6, 6);
+  ctx.fillStyle = 'rgba(255,255,255,.7)'; ctx.fill();
+  ctx.drawImage(fcv, 0, 0, fcv.width, fcv.height, 0, 0, w, h);
+  for (var gk in G.ghost) drawBlock(ctx, +gk, G.ghost[gk]);
 
-  // hint on the very first levels
   if (G.moves === 0 && G.lv.n <= 2) {
+    var cx = LY.fx + G.W * cs / 2, cy = LY.fy + G.H * cs / 2;
     ctx.fillStyle = 'rgba(22,50,79,.85)';
-    rrect(LY.fx + 4, LY.fy + G.H * cs / 2 - 34, G.W * cs - 8, 68, 12); ctx.fill();
+    rrect(ctx, LY.fx + 4, cy - 34, G.W * cs - 8, 68, 12); ctx.fill();
     ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.font = '700 ' + Math.max(12, Math.min(16, cs * 0.5)) + 'px system-ui,sans-serif';
-    ctx.fillText('Нажмите на пингвина внизу —', LY.fx + G.W * cs / 2, LY.fy + G.H * cs / 2 - 11);
-    ctx.fillText('он кидает снежки в свой цвет', LY.fx + G.W * cs / 2, LY.fy + G.H * cs / 2 + 11);
+    ctx.font = '700 ' + Math.max(12, Math.min(16, G.W * cs / 20)) + 'px system-ui,sans-serif';
+    ctx.fillText('Нажмите на пингвина внизу —', cx, cy - 11);
+    ctx.fillText('он кидает снежки в свой цвет', cx, cy + 11);
   }
 
   // snowballs
+  var sr = Math.max(3, Math.min(cs * 0.3, 6));
   G.shots.forEach(function (s) {
     var f = Math.min(1, s.t / s.dur), sx = s.from.x + (s.to.x - s.from.x) * f, sy = s.from.y + (s.to.y - s.from.y) * f;
-    ellipse(sx, sy, cs * 0.24, cs * 0.24, '#ffffff');
+    ellipse(sx, sy, sr, sr, '#ffffff');
     ctx.lineWidth = 1; ctx.strokeStyle = '#9cc7e8'; ctx.stroke();
   });
 
-  // penguins on the conveyor
-  var pr = B * 0.42;
+  var pr = LY.pr;
   G.belt.forEach(function (p) {
-    var pos = beltPos(p.t), bob = Math.sin(p.t * 3.2) * pr * 0.06, s = p.pop > 0 ? 1 + p.pop : 1;
+    var pos = beltPos(p.u), bob = Math.sin(p.u * 60) * pr * 0.05, s = p.pop > 0 ? 1 + p.pop : 1;
     drawPenguin(pos.x, pos.y + bob, pr * s, p.color, p.ammo);
   });
-
-  // penguins waiting to get onto the conveyor
   if (G.pending.length) {
-    var e0 = cellCenter(0);
-    drawPenguin(e0.x - cs * 0.9, e0.y, pr * 0.8, G.pending[0].color, G.pending[0].ammo, 0.6);
+    var e0 = LY.pts[0];
+    drawPenguin(e0.x, e0.y + pr * 0.2, pr * 0.8, G.pending[0].color, G.pending[0].ammo, 0.6);
   }
 
-  // particles
   G.fx.forEach(function (f) {
     ctx.globalAlpha = clamp(f.life / f.max * 1.6, 0, 1);
     if (f.sq) {
@@ -583,7 +693,7 @@ function render() {
   var ss = LY.ss, full = G.slots.indexOf(null) < 0;
   for (var i = 0; i < NSLOTS; i++) {
     var sx = LY.slotX[i], sy = LY.slotY, p = G.slots[i];
-    rrect(sx - ss / 2, sy - ss / 2, ss, ss, ss * 0.25);
+    rrect(ctx, sx - ss / 2, sy - ss / 2, ss, ss, ss * 0.25);
     ctx.fillStyle = p ? 'rgba(255,255,255,.9)' : 'rgba(60,88,120,.18)'; ctx.fill();
     ctx.lineWidth = 2; ctx.strokeStyle = full ? '#e8434b' : 'rgba(60,88,120,.35)'; ctx.stroke();
     if (p) {
@@ -593,17 +703,14 @@ function render() {
   }
 
   // queues
-  for (var li = 0; li < G.lanes.length; li++) {
+  for (var li = 0; li < NLANES; li++) {
     var lane = G.lanes[li], lx = LY.laneX[li], ly = LY.laneY, r = LY.laneR;
-    var sh = lane.shake > 0 ? Math.sin(lane.shake * 60) * 5 : 0;
-    if (!lane.q.length) {
-      ellipse(lx, ly, r, r, 'rgba(60,88,120,.12)');
-      continue;
-    }
+    if (!lane.q.length) { ellipse(lx, ly, r, r, 'rgba(60,88,120,.12)'); continue; }
+    var shk = lane.shake > 0 ? Math.sin(lane.shake * 60) * 5 : 0;
     for (var qi = Math.min(2, lane.q.length - 1); qi >= 1; qi--) {
       drawPenguin(lx, ly + r + r * 0.7 * (qi * 1.5 - 0.3), r * 0.7, lane.q[qi].color, lane.q[qi].ammo, 0.55);
     }
-    drawPenguin(lx + sh, ly, r, lane.q[0].color, lane.q[0].ammo);
+    drawPenguin(lx + shk, ly, r, lane.q[0].color, lane.q[0].ammo);
     if (lane.q.length > 3) {
       ctx.fillStyle = '#3c5878'; ctx.font = '700 13px system-ui,sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       ctx.fillText('+' + (lane.q.length - 3), lx + r * 1.15, ly + r * 1.6);
@@ -617,10 +724,9 @@ function onPointer(e) {
   var rect = cv.getBoundingClientRect(), x = e.clientX - rect.left, y = e.clientY - rect.top;
   var ss = LY.ss;
   for (var i = 0; i < NSLOTS; i++) {
-    if (Math.abs(x - LY.slotX[i]) <= ss / 2 + 4 && Math.abs(y - LY.slotY) <= ss / 2 + 4) { sendSlot(i); return; }
+    if (Math.abs(x - LY.slotX[i]) <= ss / 2 + 3 && Math.abs(y - LY.slotY) <= ss / 2 + 4) { sendSlot(i); return; }
   }
-  var lw = LY.w / G.lanes.length;
-  if (y > LY.slotY + ss / 2 + 4) { sendLane(Math.floor(x / lw)); }
+  if (y > LY.slotY + ss / 2 + 4) sendLane(Math.floor(x / (LY.w / NLANES)));
 }
 if (window.PointerEvent) cv.addEventListener('pointerdown', onPointer);
 else cv.addEventListener('mousedown', onPointer);
@@ -679,7 +785,7 @@ function showHelp() {
   show('<h2>Как играть</h2><p style="text-align:left">Нажмите на пингвина в очереди — он встанет на конвейер и поедет вокруг поля. ' +
     'По пути он кидает снежки в <b>первую</b> льдинку на своей линии, но только если она его цвета. Число на животе — сколько у него снежков.</p>' +
     '<p style="text-align:left">Если после круга снежки остались, пингвин встаёт на место ожидания — нажмите на него, чтобы отправить снова. ' +
-    'Мест всего ' + NSLOTS + ': если пингвину некуда встать, уровень проигран. Сколько пингвинов может ехать по конвейеру одновременно, показано вверху (🐧 0/5).</p>' +
+    'Мест всего ' + NSLOTS + ': если пингвину некуда встать, уровень проигран. На конвейере одновременно не больше ' + CAP + ' пингвинов.</p>' +
     '<p class="small" style="text-align:left">На компьютере: клавиши 1–4 — очереди, пробел — пауза, R — заново.</p>' +
     '<button class="btn main" id="b1">Понятно</button>', { b1: showMenu });
 }
@@ -714,7 +820,6 @@ document.getElementById('menuBtn').onclick = showMenu;
 document.getElementById('pauseBtn').onclick = function () { if (G && G.state === 'play') showPause(); };
 document.getElementById('restartBtn').onclick = function () { if (G) { startLevel(G.lv.n); resume(); } };
 
-// pause automatically when the app is hidden (call, switching apps, locking the phone)
 document.addEventListener('visibilitychange', function () { if (document.hidden && !paused && G && G.state === 'play') showPause(); });
 window.addEventListener('blur', function () { if (!paused && G && G.state === 'play') showPause(); });
 window.addEventListener('resize', layout);
@@ -738,5 +843,6 @@ showMenu();
 requestAnimationFrame(frame);
 
 // for testing from the console
-window.__snezhki = { genLevel: genLevel, update: update, stepFx: stepFx, sendLane: sendLane, sendSlot: sendSlot, firstInLine: firstInLine, resume: resume, get G() { return G; }, startLevel: startLevel, save: save };
+window.__snezhki = { genLevel: genLevel, update: update, stepFx: stepFx, sendLane: sendLane, sendSlot: sendSlot, firstInLine: firstInLine,
+  resume: resume, get G() { return G; }, startLevel: startLevel, save: save };
 })();
