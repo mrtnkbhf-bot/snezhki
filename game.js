@@ -543,7 +543,7 @@ function layout() {
   for (var pass = 0; pass < 2; pass++) {
     cs = Math.min((w - 2 * (B + 4) - 8) / G.W, (fh - 2 * (B + 4)) / G.H);
     cs = Math.max(4, cs);
-    B = clamp(cs * 1.75, 34, 48);
+    B = clamp(cs * 1.75, 44, 52);
   }
   var off = 4 + B / 2;
   var fx = Math.round((w - G.W * cs) / 2), fy = Math.round(8 + B + 4 + (fh - 2 * (B + 4) - G.H * cs) / 2);
@@ -557,7 +557,7 @@ function layout() {
   var used = laneY + laneR * 7 + 40, extra = Math.max(0, h - used);
   fy += Math.round(extra * 0.35); slotY += extra * 0.55; laneY += extra * 0.7;
   LY = { w: w, h: h, cs: cs, B: B, off: off, fx: fx, fy: fy, ss: ss, slotX: slotX, slotY: slotY, laneR: laneR, laneX: laneX, laneY: laneY,
-    lsp: lsp, pr: B * 0.42, span: (G.W + G.H) * cs / 2 };
+    lsp: lsp, pr: B * 0.47, span: (G.W + G.H) * cs / 2 };
   buildPath();
   drawField();
 }
