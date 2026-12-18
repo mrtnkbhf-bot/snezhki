@@ -155,7 +155,7 @@ function genTry(n, seed) {
   var ri = function (a, b) { return a + Math.floor(R() * (b - a + 1)); };
   var rf = function (a, b) { return a + R() * (b - a); };
   var pick = function (arr) { return arr[Math.floor(R() * arr.length)]; };
-  var d = Math.min(1, (n - 1) / 60);                // difficulty 0..1, grows until level 61
+  var d = Math.min(1, (n - 1) / 30);                // difficulty 0..1, grows until level 31
   var W, H;
   if (n <= 2) { W = 14; H = 14; }
   else { W = clamp(Math.round(14 + d * 24) + ri(-2, 2), 12, 40); H = clamp(W + ri(0, 3), 12, 42); }
@@ -256,9 +256,9 @@ function genTry(n, seed) {
   }
 
   var easy = SCENES.filter(function (s) { return s.easy; });
-  if (n <= 2) { if (R() < 0.6) scene(easy); else abstract.stripes(cols(2)); }
+  if (n <= 2) scene(easy);
   else if (R() < 0.65) scene(n <= 8 ? easy.concat(SCENES.slice(0, 3)) : SCENES);
-  else abstract[pick(['cells', 'rings', 'stripes', 'noise', 'tiles'])](cols(clamp(2 + Math.round(d * 4) + ri(-1, 1), 2, maxC)));
+  else abstract[pick(['cells', 'rings', 'noise', 'tiles'])](cols(clamp(2 + Math.round(d * 4) + ri(-1, 1), 2, maxC)));
 
   // limit the number of colours on early levels
   var count = function () { var c = {}; grid.forEach(function (v) { if (v >= 0) c[v] = (c[v] || 0) + 1; }); return c; };
@@ -363,6 +363,12 @@ function entryFree() {
   return true;
 }
 
+function penguinsLeft() {
+  var n = G.belt.length + G.pending.length;
+  for (var i = 0; i < NLANES; i++) n += G.lanes[i].q.length;
+  for (var j = 0; j < NSLOTS; j++) if (G.slots[j]) n++;
+  return n;
+}
 function hasRoom() { return G.belt.length + G.pending.length < CAP; }
 function sendLane(li) {
   if (!G || G.state !== 'play' || paused) return;
@@ -395,6 +401,10 @@ function updateInfo() {
 function update(dt) {
   var du = (SPEEDS[save.speed] || SPEEDS[1]) * LY.span * dt / LY.total;
   var changed = false;
+  if (penguinsLeft() <= CAP) {      // endgame: the last penguins all go on the conveyor by themselves
+    for (var si = 0; si < NSLOTS; si++) if (G.slots[si] && hasRoom()) { var sp = G.slots[si]; G.slots[si] = null; enter(sp); }
+    for (var li = 0; li < NLANES; li++) while (G.lanes[li].q.length && hasRoom()) enter(G.lanes[li].q.shift());
+  }
   while (G.pending.length && entryFree()) { G.belt.push(G.pending.shift()); }
   for (var b = 0; b < G.belt.length; b++) {
     var p = G.belt[b];
@@ -405,6 +415,7 @@ function update(dt) {
       G.belt.splice(b--, 1); changed = true;
       continue;
     }
+    if (p.u >= 1 && penguinsLeft() <= CAP) { p.u -= 1; p.next = 0; continue; }   // endgame: just keep going
     if (p.u >= 1) {                   // full lap with snowballs left -> waiting spot
       G.belt.splice(b--, 1); changed = true;
       var free = G.slots.indexOf(null);
@@ -495,8 +506,8 @@ function layout() {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   fcv.width = cv.width; fcv.height = cv.height;
   fctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  var laneR = Math.min(34, w / NLANES * 0.3, h * 0.048);
-  var laneH = laneR * 2 + laneR * 0.7 * 2 * 1.5 + 22;
+  var laneR = Math.min(32, w / NLANES * 0.3, h * 0.042);
+  var laneH = laneR * 5 + 12;
   var ss = Math.min(50, (w - 24) / NSLOTS - 6, h * 0.07);
   var slotH = ss + 18;
   var fh = h - laneH - slotH - 10;
@@ -513,12 +524,12 @@ function layout() {
   var sgap = 6, slotX = [], sx0 = (w - NSLOTS * ss - (NSLOTS - 1) * sgap) / 2;
   for (var i = 0; i < NSLOTS; i++) slotX.push(sx0 + ss / 2 + i * (ss + sgap));
   var laneY = slotY + ss / 2 + 14 + laneR;
-  var laneX = [];
-  for (var j = 0; j < NLANES; j++) laneX.push((j + 0.5) * w / NLANES);
-  var used = laneY + laneR + laneR * 0.7 * 3.4 + 8, extra = Math.max(0, h - used);
+  var laneX = [], lsp = laneR * 2.55;
+  for (var j = 0; j < NLANES; j++) laneX.push(w / 2 + (j - (NLANES - 1) / 2) * lsp);
+  var used = laneY + laneR * 4 + 8, extra = Math.max(0, h - used);
   fy += Math.round(extra * 0.35); slotY += extra * 0.55; laneY += extra * 0.7;
   LY = { w: w, h: h, cs: cs, B: B, off: off, fx: fx, fy: fy, ss: ss, slotX: slotX, slotY: slotY, laneR: laneR, laneX: laneX, laneY: laneY,
-    pr: B * 0.42, span: (G.W + G.H) * cs / 2 };
+    lsp: lsp, pr: B * 0.42, span: (G.W + G.H) * cs / 2 };
   buildPath();
   drawField();
 }
@@ -572,7 +583,7 @@ function ellipse(x, y, rx, ry, col) {
 
 function drawBlock(c, k, color) {
   var p = PAL[color], r = cellRect(k), x = r.x, y = r.y, w = r.w, h = r.h;
-  if (w < 11) {                                         // small cells: simple and fast
+  if (LY.cs < 11) {                                     // small cells: simple and fast
     c.fillStyle = p.d; c.fillRect(x + 0.5, y + 0.5, w - 1, h - 1);
     c.fillStyle = p.c; c.fillRect(x + 0.5, y + 0.5, w - 1, h - 1.6);
     c.fillStyle = p.l; c.fillRect(x + 1.2, y + 1.2, w - 2.4, Math.max(1, h * 0.25));
@@ -628,7 +639,7 @@ function render() {
   // conveyor track
   var left = LY.fx - o, top = LY.fy - o, rw = G.W * cs + 2 * o, rh = G.H * cs + 2 * o;
   rrect(ctx, left, top, rw, rh, B * 0.45);
-  ctx.lineWidth = B; ctx.strokeStyle = '#3c5878'; ctx.stroke();
+  ctx.lineWidth = B; ctx.strokeStyle = '#4b5562'; ctx.stroke();
   ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(255,255,255,.18)';
   rrect(ctx, left - B / 2 + 1, top - B / 2 + 1, rw + B - 2, rh + B - 2, B * 0.8); ctx.stroke();
   if (ctx.setLineDash) {        // slow marks: they only show the direction
@@ -648,7 +659,7 @@ function render() {
 
   // ice field
   rrect(ctx, LY.fx - 3, LY.fy - 3, G.W * cs + 6, G.H * cs + 6, 6);
-  ctx.fillStyle = 'rgba(255,255,255,.7)'; ctx.fill();
+  ctx.fillStyle = '#d3d8de'; ctx.fill();
   ctx.drawImage(fcv, 0, 0, fcv.width, fcv.height, 0, 0, w, h);
   for (var gk in G.ghost) drawBlock(ctx, +gk, G.ghost[gk]);
 
@@ -694,8 +705,8 @@ function render() {
   for (var i = 0; i < NSLOTS; i++) {
     var sx = LY.slotX[i], sy = LY.slotY, p = G.slots[i];
     rrect(ctx, sx - ss / 2, sy - ss / 2, ss, ss, ss * 0.25);
-    ctx.fillStyle = p ? 'rgba(255,255,255,.9)' : 'rgba(60,88,120,.18)'; ctx.fill();
-    ctx.lineWidth = 2; ctx.strokeStyle = full ? '#e8434b' : 'rgba(60,88,120,.35)'; ctx.stroke();
+    ctx.fillStyle = p ? 'rgba(255,255,255,.9)' : 'rgba(60,70,82,.14)'; ctx.fill();
+    ctx.lineWidth = 2; ctx.strokeStyle = full ? '#e8434b' : 'rgba(60,70,82,.3)'; ctx.stroke();
     if (p) {
       var shx = p.shake > 0 ? Math.sin(p.shake * 60) * 4 : 0;
       drawPenguin(sx + shx, sy, ss * 0.4, p.color, p.ammo);
@@ -705,15 +716,15 @@ function render() {
   // queues
   for (var li = 0; li < NLANES; li++) {
     var lane = G.lanes[li], lx = LY.laneX[li], ly = LY.laneY, r = LY.laneR;
-    if (!lane.q.length) { ellipse(lx, ly, r, r, 'rgba(60,88,120,.12)'); continue; }
+    if (!lane.q.length) { ellipse(lx, ly, r, r, 'rgba(60,70,82,.12)'); continue; }
     var shk = lane.shake > 0 ? Math.sin(lane.shake * 60) * 5 : 0;
-    for (var qi = Math.min(2, lane.q.length - 1); qi >= 1; qi--) {
-      drawPenguin(lx, ly + r + r * 0.7 * (qi * 1.5 - 0.3), r * 0.7, lane.q[qi].color, lane.q[qi].ammo, 0.55);
+    for (var qi = Math.min(3, lane.q.length - 1); qi >= 1; qi--) {
+      drawPenguin(lx, ly + r * 0.3 + qi * r * 0.95, r * 0.72, lane.q[qi].color, lane.q[qi].ammo, 0.8);
     }
     drawPenguin(lx + shk, ly, r, lane.q[0].color, lane.q[0].ammo);
-    if (lane.q.length > 3) {
-      ctx.fillStyle = '#3c5878'; ctx.font = '700 13px system-ui,sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText('+' + (lane.q.length - 3), lx + r * 1.15, ly + r * 1.6);
+    if (lane.q.length > 4) {
+      ctx.fillStyle = '#3d4652'; ctx.font = '700 12px system-ui,sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText('+' + (lane.q.length - 4), lx, ly + r * 0.3 + 3 * r * 0.95 + r * 0.95);
     }
   }
 }
@@ -726,7 +737,9 @@ function onPointer(e) {
   for (var i = 0; i < NSLOTS; i++) {
     if (Math.abs(x - LY.slotX[i]) <= ss / 2 + 3 && Math.abs(y - LY.slotY) <= ss / 2 + 4) { sendSlot(i); return; }
   }
-  if (y > LY.slotY + ss / 2 + 4) sendLane(Math.floor(x / (LY.w / NLANES)));
+  if (y > LY.slotY + ss / 2 + 4) {
+    for (var j = 0; j < NLANES; j++) if (Math.abs(x - LY.laneX[j]) <= LY.lsp / 2) { sendLane(j); return; }
+  }
 }
 if (window.PointerEvent) cv.addEventListener('pointerdown', onPointer);
 else cv.addEventListener('mousedown', onPointer);
