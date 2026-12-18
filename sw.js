@@ -1,6 +1,6 @@
 // Service worker: keeps the game available offline.
 // Bump VERSION whenever any file changes, so phones pick up the new version.
-const VERSION = 'snezhki-v4';
+const VERSION = 'snezhki-v5';
 const FILES = ['./', './index.html', './game.js', './manifest.webmanifest', './icon-192.png', './icon-512.png', './icon-maskable-512.png', './apple-touch-icon.png'];
 
 self.addEventListener('install', e => {

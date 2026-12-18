@@ -4,16 +4,18 @@
 
 // ---------- settings & progress ----------
 var SAVE_KEY = 'snezhki-save';
-var SPEEDS = [0.55, 0.85, 1.25];        // conveyor speed in "field sizes" per second (same feel on any field)
-var SPEED_NAMES = ['Обычно', 'Быстро', 'Очень быстро'];
+var SPEEDS = [0.85, 1.25];              // conveyor speed in "field sizes" per second (same feel on any field)
+var SPEED_NAMES = ['Обычно', 'Быстро'];
+var FINAL_SPEED = 2.5;                  // when only a few penguins are left
 var NSLOTS = 5;                         // waiting spots
 var NLANES = 4;                         // queues
 var CAP = 5;                            // penguins on the conveyor at once
 
 var save = (function () {
   try { var s = JSON.parse(localStorage.getItem(SAVE_KEY)); if (s && s.max) return s; } catch (e) {}
-  return { cur: 1, max: 1, speed: 1 };
+  return { cur: 1, max: 1, speed: 0, v: 2 };
 })();
+if (save.v !== 2) { save.speed = save.speed === 2 ? 1 : 0; save.v = 2; }   // old three-speed setting
 function persist() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch (e) {} }
 
 // ---------- colours ----------
@@ -26,11 +28,16 @@ var PAL = [
   { c: '#ff8a1f', l: '#ffc98c', d: '#a85500' }, // 5 orange
   { c: '#ff5fa8', l: '#ffb3d6', d: '#ad2b67' }, // 6 pink
   { c: '#18bfc6', l: '#8af0f3', d: '#0a7c81' }, // 7 teal
-  { c: '#dfe7f0', l: '#ffffff', d: '#aab8c8' }, // 8 snow
-  { c: '#343b4a', l: '#646e84', d: '#181c25' }, // 9 dark
-  { c: '#8a4b2a', l: '#c07a52', d: '#55290f' }  // 10 brown
+  { c: '#f2f5f8', l: '#ffffff', d: '#b4c0cc' }, // 8 snow
+  { c: '#16181d', l: '#4a505c', d: '#000000' }, // 9 black
+  { c: '#c0743a', l: '#e6a473', d: '#7c4317' }, // 10 brown
+  { c: '#b5e61d', l: '#e1ff8a', d: '#6f8f00' }, // 11 lime
+  { c: '#f0d3a0', l: '#fff0d6', d: '#b08f55' }, // 12 beige
+  { c: '#ffc4de', l: '#ffe6f1', d: '#d47ea6' }, // 13 light pink
+  { c: '#9fd6ff', l: '#d9efff', d: '#5a9ccc' }  // 14 sky
+  // no greys: nothing may look like the grey background
 ];
-var Rd = 0, Bl = 1, Gr = 2, Ye = 3, Pu = 4, Or = 5, Pk = 6, Te = 7, Sn = 8, Dk = 9, Br = 10, BG = -2;
+var Rd = 0, Bl = 1, Gr = 2, Ye = 3, Pu = 4, Or = 5, Pk = 6, Te = 7, Sn = 8, Dk = 9, Br = 10, Li = 11, Be = 12, Lp = 13, Sk = 14, BG = -2;
 
 // ---------- seeded random ----------
 function mulberry32(a) {
@@ -159,7 +166,8 @@ function genTry(n, seed) {
   var W, H;
   if (n <= 2) { W = 14; H = 14; }
   else { W = clamp(Math.round(14 + d * 24) + ri(-2, 2), 12, 40); H = clamp(W + ri(0, 3), 12, 42); }
-  var maxC = n <= 2 ? 3 : n <= 6 ? 4 : clamp(4 + Math.round(d * 4), 4, 8);
+  // number of colours: 3 at the start, up to 8-10 after level 30
+  var maxC = n <= 2 ? 3 : n <= 10 ? 4 + ri(0, 1) : n <= 20 ? 5 + ri(0, 2) : n <= 30 ? 7 + ri(0, 2) : 8 + ri(0, 2);
   var sc = W / 14;                                  // pattern scale follows the field size
   var grid = new Array(W * H), bgc = -1;
   var put = function (fn) { for (var y = 0; y < H; y++) for (var x = 0; x < W; x++) grid[y * W + x] = fn(x, y); };
@@ -218,35 +226,47 @@ function genTry(n, seed) {
 
   function scene(list) {
     var sc0 = pick(list), mirror = R() < 0.5, s = rf(0.84, 1), dx = rf(-0.06, 0.06), dy = rf(-0.04, 0.04);
-    var sub = {};                                        // some colours are swapped for variety
-    bgc = pick(sc0.bg);
+    var sub = {}, taken = {};                            // some colours are swapped for variety
+    bgc = pick(sc0.bg); taken[bgc] = 1;
+    var outline = W >= 18 && R() < 0.65, oc = bgc === Dk ? Br : Dk;
+    if (outline) taken[oc] = 1;
+    var freeCol = function () { var f = range(PAL.length).filter(function (c) { return !taken[c]; }); return f.length ? pick(f) : -1; };
     var colorOf = function (c) {
       if (c === BG) return bgc;
       if (sub[c] === undefined) {
-        sub[c] = c;
-        if (R() < 0.3) { var alt = ri(0, PAL.length - 1); if (alt !== bgc) sub[c] = alt; }
-        if (sub[c] === bgc) sub[c] = c === bgc ? Sn : c;
+        var to = c;
+        if (taken[c] || R() < 0.3) { var alt = freeCol(); if (alt >= 0) to = alt; }
+        sub[c] = to; taken[to] = 1;
       }
       return sub[c];
     };
-    // background: plain, or with a pattern on harder levels
-    var bgMode = n <= 3 ? 0 : R() < 0.35 + d * 0.4 ? ri(1, 3) : 0, bg2 = pick([Sn, Bl, Te, Pk, Ye, Pu].filter(function (c) { return c !== bgc; }));
-    var stw = Math.max(1, Math.round(rf(1, 2.5) * sc)), dots = rf(0.02, 0.06);
+    // which colours the figure uses
+    sc0.s.forEach(function (sh) { colorOf(sh.c); });
+    var figCols = Object.keys(taken).length;
+    // background: if the level needs more colours, it becomes patches of several colours
+    var bgCols = [bgc];
+    while (figCols + bgCols.length - 1 < maxC) { var fc = freeCol(); if (fc < 0) break; taken[fc] = 1; bgCols.push(fc); }
+    var bgGrid = null;
+    if (bgCols.length > 1) {
+      abstract[pick(['cells', 'cells', 'noise', 'rings', 'tiles'])](bgCols);
+      bgGrid = grid.slice();
+    } else if (n > 3 && R() < 0.3) {                   // occasional snowflakes on a plain background
+      var dots = rf(0.02, 0.05), dc = freeCol();
+      if (dc >= 0) { bgGrid = []; for (var q = 0; q < W * H; q++) bgGrid.push(R() < dots ? dc : bgc); bgCols.push(dc); }
+    }
     put(function (x, y) {
       var u = ((x + 0.5) / W - 0.5 - dx) / s + 0.5, v = ((y + 0.5) / H - 0.5 - dy) / s + 0.5;
       if (mirror) u = 1 - u;
       var c = -1;
-      for (var i = 0; i < sc0.s.length; i++) if (inShape(sc0.s[i], u, v)) c = colorOf(sc0.s[i].c);
+      for (var i = 0; i < sc0.s.length; i++) if (inShape(sc0.s[i], u, v)) c = sc0.s[i].c === BG ? bgc : sub[sc0.s[i].c];
       if (c >= 0) return c;
-      if (bgMode === 1) return Math.floor((x + y) / stw) % 2 ? bg2 : bgc;
-      if (bgMode === 2) return (Math.floor(x / stw) + Math.floor(y / stw)) % 2 ? bg2 : bgc;
-      if (bgMode === 3) return R() < dots ? bg2 : bgc;
-      return bgc;
+      return bgGrid ? bgGrid[y * W + x] : bgc;
     });
     // dark outline around the figure on bigger fields: looks like pixel art and adds layers
-    if (W >= 18 && R() < 0.65) {
-      var oc = bgc === Dk ? Br : Dk, copy = grid.slice();
-      var isBg = function (k) { var c = copy[k]; return c === bgc || (bgMode && c === bg2); };
+    if (outline) {
+      var copy = grid.slice(), bgSet = {};
+      bgCols.forEach(function (c) { bgSet[c] = 1; });
+      var isBg = function (k) { return bgSet[copy[k]] === 1; };
       for (var y = 0; y < H; y++) for (var x = 0; x < W; x++) {
         var k = y * W + x;
         if (isBg(k)) continue;
@@ -258,7 +278,7 @@ function genTry(n, seed) {
   var easy = SCENES.filter(function (s) { return s.easy; });
   if (n <= 2) scene(easy);
   else if (R() < 0.65) scene(n <= 8 ? easy.concat(SCENES.slice(0, 3)) : SCENES);
-  else abstract[pick(['cells', 'rings', 'noise', 'tiles'])](cols(clamp(2 + Math.round(d * 4) + ri(-1, 1), 2, maxC)));
+  else abstract[pick(['cells', 'rings', 'noise', 'tiles'])](cols(maxC));
 
   // limit the number of colours on early levels
   var count = function () { var c = {}; grid.forEach(function (v) { if (v >= 0) c[v] = (c[v] || 0) + 1; }); return c; };
@@ -369,6 +389,11 @@ function penguinsLeft() {
   for (var j = 0; j < NSLOTS; j++) if (G.slots[j]) n++;
   return n;
 }
+function compactSlots() {           // parked penguins always move to the left, no gaps
+  var a = G.slots.filter(function (p) { return p; });
+  while (a.length < NSLOTS) a.push(null);
+  G.slots = a;
+}
 function hasRoom() { return G.belt.length + G.pending.length < CAP; }
 function sendLane(li) {
   if (!G || G.state !== 'play' || paused) return;
@@ -383,6 +408,7 @@ function sendSlot(si) {
   if (!p) return;
   if (!hasRoom()) { p.shake = 0.3; return; }
   G.slots[si] = null;
+  compactSlots();
   enter(p);
 }
 function enter(p) {
@@ -399,10 +425,11 @@ function updateInfo() {
 
 // ---------- simulation ----------
 function update(dt) {
-  var du = (SPEEDS[save.speed] || SPEEDS[1]) * LY.span * dt / LY.total;
+  var du = (penguinsLeft() <= CAP ? FINAL_SPEED : (SPEEDS[save.speed] || SPEEDS[0])) * LY.span * dt / LY.total;
   var changed = false;
   if (penguinsLeft() <= CAP) {      // endgame: the last penguins all go on the conveyor by themselves
     for (var si = 0; si < NSLOTS; si++) if (G.slots[si] && hasRoom()) { var sp = G.slots[si]; G.slots[si] = null; enter(sp); }
+    compactSlots();
     for (var li = 0; li < NLANES; li++) while (G.lanes[li].q.length && hasRoom()) enter(G.lanes[li].q.shift());
   }
   while (G.pending.length && entryFree()) { G.belt.push(G.pending.shift()); }
@@ -639,7 +666,7 @@ function render() {
   // conveyor track
   var left = LY.fx - o, top = LY.fy - o, rw = G.W * cs + 2 * o, rh = G.H * cs + 2 * o;
   rrect(ctx, left, top, rw, rh, B * 0.45);
-  ctx.lineWidth = B; ctx.strokeStyle = '#4b5562'; ctx.stroke();
+  ctx.lineWidth = B; ctx.strokeStyle = '#6a737e'; ctx.stroke();
   ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(255,255,255,.18)';
   rrect(ctx, left - B / 2 + 1, top - B / 2 + 1, rw + B - 2, rh + B - 2, B * 0.8); ctx.stroke();
   if (ctx.setLineDash) {        // slow marks: they only show the direction
@@ -659,7 +686,7 @@ function render() {
 
   // ice field
   rrect(ctx, LY.fx - 3, LY.fy - 3, G.W * cs + 6, G.H * cs + 6, 6);
-  ctx.fillStyle = '#d3d8de'; ctx.fill();
+  ctx.fillStyle = '#3e454e'; ctx.fill();
   ctx.drawImage(fcv, 0, 0, fcv.width, fcv.height, 0, 0, w, h);
   for (var gk in G.ghost) drawBlock(ctx, +gk, G.ghost[gk]);
 
@@ -705,8 +732,8 @@ function render() {
   for (var i = 0; i < NSLOTS; i++) {
     var sx = LY.slotX[i], sy = LY.slotY, p = G.slots[i];
     rrect(ctx, sx - ss / 2, sy - ss / 2, ss, ss, ss * 0.25);
-    ctx.fillStyle = p ? 'rgba(255,255,255,.9)' : 'rgba(60,70,82,.14)'; ctx.fill();
-    ctx.lineWidth = 2; ctx.strokeStyle = full ? '#e8434b' : 'rgba(60,70,82,.3)'; ctx.stroke();
+    ctx.fillStyle = p ? '#6a737e' : 'rgba(0,0,0,.16)'; ctx.fill();
+    ctx.lineWidth = 2; ctx.strokeStyle = full ? '#e8434b' : 'rgba(255,255,255,.18)'; ctx.stroke();
     if (p) {
       var shx = p.shake > 0 ? Math.sin(p.shake * 60) * 4 : 0;
       drawPenguin(sx + shx, sy, ss * 0.4, p.color, p.ammo);
@@ -716,14 +743,14 @@ function render() {
   // queues
   for (var li = 0; li < NLANES; li++) {
     var lane = G.lanes[li], lx = LY.laneX[li], ly = LY.laneY, r = LY.laneR;
-    if (!lane.q.length) { ellipse(lx, ly, r, r, 'rgba(60,70,82,.12)'); continue; }
+    if (!lane.q.length) { ellipse(lx, ly, r, r, 'rgba(0,0,0,.12)'); continue; }
     var shk = lane.shake > 0 ? Math.sin(lane.shake * 60) * 5 : 0;
     for (var qi = Math.min(3, lane.q.length - 1); qi >= 1; qi--) {
       drawPenguin(lx, ly + r * 0.3 + qi * r * 0.95, r * 0.72, lane.q[qi].color, lane.q[qi].ammo, 0.8);
     }
     drawPenguin(lx + shk, ly, r, lane.q[0].color, lane.q[0].ammo);
     if (lane.q.length > 4) {
-      ctx.fillStyle = '#3d4652'; ctx.font = '700 12px system-ui,sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#e6eaee'; ctx.font = '700 12px system-ui,sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       ctx.fillText('+' + (lane.q.length - 4), lx, ly + r * 0.3 + 3 * r * 0.95 + r * 0.95);
     }
   }
