@@ -496,12 +496,19 @@ function startLevel(n) {                  // a number, or a level object from mi
 }
 
 // A random one of "my levels"; repeats are fine, but not the same level twice in a row.
-function startRandom() {
+// The level stays (save.rnd) until it is won or the player asks for another one.
+function startRandom(other) {
   if (!mine.length) { showMine(true); return; }
-  var last = G && G.lv.mine ? G.lv.key : '', all = range(mine.length);
-  var left = all.filter(function (i) { return mineKey(mine[i]) !== last; });
-  if (!left.length) left = all;
-  var lv = mineLevel(left[Math.floor(Math.random() * left.length)]);
+  var keys = mine.map(mineKey), i = other === true ? -1 : keys.indexOf(save.rnd);
+  if (i >= 0 && G && G.lv.random && G.lv.key === save.rnd && G.state === 'play') { resume(); return; }   // still being played
+  if (i < 0) {
+    var last = G && G.lv.mine ? G.lv.key : '', all = range(mine.length);
+    var left = all.filter(function (q) { return keys[q] !== last && keys[q] !== save.rnd; });
+    if (!left.length) left = all;
+    i = left[Math.floor(Math.random() * left.length)];
+  }
+  var lv = mineLevel(i);
+  save.rnd = keys[i]; persist();
   lv.random = true;
   startLevel(lv); resume();
 }
@@ -680,7 +687,7 @@ function lose(p) {
 }
 function win() {
   var n = G.lv.n;
-  if (G.lv.mine) { save.done = save.done || {}; save.done[G.lv.key] = 1; }
+  if (G.lv.mine) { save.done = save.done || {}; save.done[G.lv.key] = 1; if (save.rnd === G.lv.key) save.rnd = ''; }
   else if (n >= save.max) save.max = n + 1;
   persist();
   showWin();
@@ -1007,11 +1014,12 @@ function showMenu() {
     b4: function () { showHelp(); }
   });
 }
+function otherBtn() { return G.lv.random && mine.length > 1 ? '<button class="btn" id="b9">Другой уровень</button>' : ''; }
 function showPause() {
   if (!G) return;
   show('<h2>Пауза</h2><p>' + esc(levelName()) + '</p><button class="btn main" id="b1">Продолжить</button>' +
-    '<button class="btn" id="b2">Начать заново</button><button class="btn" id="b3">Меню</button>', {
-    b1: resume, b2: function () { again(); }, b3: showMenu
+    '<button class="btn" id="b2">Начать заново</button>' + otherBtn() + '<button class="btn" id="b3">Меню</button>', {
+    b9: function () { startRandom(true); }, b1: resume, b2: function () { again(); }, b3: showMenu
   });
 }
 function showWin() {
@@ -1037,7 +1045,8 @@ function showWin() {
 }
 function showLose() {
   show('<div class="big">🥶</div><h2>Нет места</h2><p>Все места ожидания заняты, а пингвину со снежками некуда встать.</p>' +
-    '<button class="btn main" id="b1">Ещё раз</button><button class="btn" id="b2">Меню</button>', {
+    '<button class="btn main" id="b1">Ещё раз</button>' + otherBtn() + '<button class="btn" id="b2">Меню</button>', {
+    b9: function () { startRandom(true); },
     b1: function () { again(); }, b2: showMenu
   });
 }
