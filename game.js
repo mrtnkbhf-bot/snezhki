@@ -312,17 +312,164 @@ function genTry(n, seed) {
 
   // penguins: a fixed set for the level (numbers mostly 10..50); the order is shuffled on every attempt
   var sizes = d < 0.15 ? [10, 20, 20] : d < 0.45 ? [10, 20, 30, 30] : [20, 30, 40, 50, 50];
+  return { n: n, W: W, H: H, grid: grid, pengs: makePengs(cnt, sizes, pick) };
+}
+
+function makePengs(cnt, sizes, pick) {
   var pengs = [];
   Object.keys(cnt).map(Number).forEach(function (c) {
     var r = cnt[c] % 10, T = cnt[c] - r, mine = [];
     while (T > 0) { var s = Math.min(pick(sizes), T); mine.push({ color: c, ammo: s }); T -= s; }
-    if (r) {                      // the rare odd number: added to one penguin (only the background colour, normally)
+    if (r) {                      // the rare odd number: added to one penguin
       var small = mine.filter(function (q) { return q.ammo <= 40; });
       if (small.length) pick(small).ammo += r; else mine.push({ color: c, ammo: r });
     }
     pengs = pengs.concat(mine);
   });
-  return { n: n, W: W, H: H, grid: grid, pengs: pengs };
+  return pengs;
+}
+
+// ---------- "my levels": files from the levels/ folder of the repository ----------
+// Text: one letter per block (see LETTERS), '.' = empty, blank line between levels, "# name" before a level.
+// Pictures (png, jpg, webp, gif): fitted to the field and to the game's colours.
+var LETTERS = 'RBGYPOKTWXNLEIS';         // same order as PAL
+var MINE_KEY = 'snezhki-levels', MAX_SIDE = 44, MIN_SIDE = 6;
+var mine = (function () {
+  try { var m = JSON.parse(localStorage.getItem(MINE_KEY)); if (Array.isArray(m)) return m; } catch (e) {}
+  return [];
+})();
+
+function checkLevel(rows, title) {       // rows of letters -> level, or throws a message for the player
+  var W = Math.max.apply(null, rows.map(function (r) { return r.length; })), H = rows.length;
+  if (W < MIN_SIDE || H < MIN_SIDE) throw new Error('слишком маленький (' + W + '×' + H + '), нужно хотя бы ' + MIN_SIDE + '×' + MIN_SIDE);
+  if (W > MAX_SIDE || H > MAX_SIDE) throw new Error('слишком большой (' + W + '×' + H + '), максимум ' + MAX_SIDE + '×' + MAX_SIDE);
+  // a row that is too short is continued with its last colour
+  var g = rows.map(function (r) { while (r.length < W) r += r.charAt(r.length - 1); return r; }).join('');
+  if (g.replace(/\./g, '').length < 10) throw new Error('почти нет льдинок');
+  return { title: title, W: W, H: H, g: g };
+}
+
+function parseText(text, name) {
+  var levels = [], errors = [], rows = [], title = '', bad = '', num = 0;
+  var flush = function () {
+    if (!rows.length && !bad) return;
+    num++;
+    var t = title || (num > 1 ? name + ' ' + num : name);
+    try { if (bad) throw new Error(bad); levels.push(checkLevel(rows, t)); }
+    catch (e) { errors.push(t + ': ' + e.message); }
+    rows = []; title = ''; bad = '';
+  };
+  text.replace(/^\uFEFF/, '').split(/\r\n|\r|\n/).forEach(function (line, i) {
+    line = line.trim();
+    if (line.indexOf('```') === 0) return;
+    if (!line) { flush(); return; }
+    if (line.charAt(0) === '#') { flush(); title = line.replace(/^#+\s*/, '').slice(0, 40); return; }
+    var r = line.toUpperCase().replace(/[\s,;|"']/g, '').replace(/[-_]/g, '.');
+    for (var k = 0; k < r.length; k++) if (r.charAt(k) !== '.' && LETTERS.indexOf(r.charAt(k)) < 0) {
+      bad = bad || 'строка ' + (i + 1) + ', непонятный знак «' + r.charAt(k) + '»'; return;
+    }
+    if (r) rows.push(r);
+  });
+  flush();
+  if (!levels.length && !errors.length) errors.push(name + ': в файле нет уровней');
+  return { levels: levels, errors: errors };
+}
+
+function toLab(r, g, b) {
+  var f = function (v) { v /= 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+  var h = function (t) { return t > 0.008856 ? Math.pow(t, 1 / 3) : 7.787 * t + 16 / 116; };
+  r = f(r); g = f(g); b = f(b);
+  var x = h((0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.9505), y = h(0.2126 * r + 0.7152 * g + 0.0722 * b), z = h((0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.089);
+  return [116 * y - 16, 500 * (x - y), 200 * (y - z)];
+}
+var PAL_LAB = PAL.map(function (p) { var n = parseInt(p.c.slice(1), 16); return toLab(n >> 16, n >> 8 & 255, n & 255); });
+function nearestColor(lab, allowed) {
+  var best = -1, bd = 1e9;
+  allowed.forEach(function (c) {
+    var q = PAL_LAB[c], d = Math.pow(lab[0] - q[0], 2) + Math.pow(lab[1] - q[1], 2) + Math.pow(lab[2] - q[2], 2);
+    if (d < bd) { bd = d; best = c; }
+  });
+  return best;
+}
+function parseImage(img, name) {
+  var iw = img.naturalWidth, ih = img.naturalHeight, exact = iw <= MAX_SIDE && ih <= MAX_SIDE;
+  var k = exact ? 1 : 40 / Math.max(iw, ih), W = Math.max(1, Math.round(iw * k)), H = Math.max(1, Math.round(ih * k)), m = exact ? 1 : 5;
+  var c = document.createElement('canvas'); c.width = W * m; c.height = H * m;
+  var x = c.getContext('2d'); x.drawImage(img, 0, 0, W * m, H * m);
+  var px = x.getImageData(0, 0, W * m, H * m).data, all = range(PAL.length), cells = [], cnt = {};
+  for (var cy = 0; cy < H; cy++) for (var cx = 0; cx < W; cx++) {
+    var votes = {}, top = -1;             // each block takes the colour most of its area has
+    for (var sy = 0; sy < m; sy++) for (var sx = 0; sx < m; sx++) {
+      var o = ((cy * m + sy) * W * m + cx * m + sx) * 4;
+      var v = px[o + 3] < 128 ? -1 : nearestColor(toLab(px[o], px[o + 1], px[o + 2]), all);
+      votes[v] = (votes[v] || 0) + 1;
+      if (votes[top] === undefined || votes[v] > votes[top]) top = v;
+    }
+    cells.push(top); if (top >= 0) cnt[top] = (cnt[top] || 0) + 1;
+  }
+  // at most 10 colours, and no stray specks: rare colours become the closest of the main ones
+  var used = Object.keys(cnt).map(Number).sort(function (a, b) { return cnt[b] - cnt[a]; });
+  var keep = used.filter(function (q, i) { return i < 10 && (i < 2 || exact || cnt[q] >= 10); });
+  var rows = [];
+  for (var y = 0; y < H; y++) rows.push(cells.slice(y * W, (y + 1) * W).map(function (q) {
+    return q < 0 ? '.' : LETTERS.charAt(keep.indexOf(q) >= 0 ? q : nearestColor(PAL_LAB[q], keep));
+  }).join(''));
+  return checkLevel(rows, name);
+}
+
+function getFile(path) {
+  return new Promise(function (ok, fail) {
+    setTimeout(function () { fail(new Error('сайт не отвечает')); }, 15000);
+    fetch(path).then(function (r) {
+      // offline, the game's own page may come back instead of the file
+      if (!r.ok || (r.headers.get('content-type') || '').indexOf('html') >= 0) throw new Error('файл не загрузился');
+      ok(r);
+    }).catch(fail);
+  });
+}
+function loadMine() {                     // -> { errors: [...] }, updates `mine`
+  return getFile('levels/list.json').then(function (r) { return r.json(); }).then(function (files) {
+    files = files.filter(function (f) { return /\.(txt|png|jpe?g|webp|gif)$/i.test(f); })
+      .sort(function (a, b) { return a.localeCompare(b, 'ru', { numeric: true }); });
+    return Promise.all(files.map(function (f) {
+      var name = f.replace(/^.*\//, '').replace(/\.[^.]+$/, ''), path = 'levels/' + f.split('/').map(encodeURIComponent).join('/');
+      return getFile(path).then(function (r) {
+        if (/\.txt$/i.test(f)) return r.arrayBuffer().then(function (b) {
+          var t;                          // old Windows editors save Russian text as windows-1251
+          try { t = new TextDecoder('utf-8', { fatal: true }).decode(b); } catch (e) { t = new TextDecoder('windows-1251').decode(b); }
+          return parseText(t, name);
+        });
+        return r.blob().then(function (b) {
+          return new Promise(function (ok, fail) {
+            var img = new Image(), url = URL.createObjectURL(b);
+            img.onload = function () { URL.revokeObjectURL(url); try { ok({ levels: [parseImage(img, name)], errors: [] }); } catch (e) { fail(e); } };
+            img.onerror = function () { URL.revokeObjectURL(url); fail(new Error('картинка не открывается')); };
+            img.src = url;
+          });
+        });
+      }).catch(function (e) {
+        return { levels: [], errors: [f + ': ' + e.message] };
+      });
+    }));
+  }).then(function (res) {
+    var errors = [], all = [];
+    res.forEach(function (q) { all = all.concat(q.levels); errors = errors.concat(q.errors); });
+    mine = all;
+    try { localStorage.setItem(MINE_KEY, JSON.stringify(mine)); } catch (e) {}
+    return errors;
+  });
+}
+
+function mineKey(m) {                     // a level is recognised by its picture, so renaming keeps the "done" mark
+  var h = m.W; for (var i = 0; i < m.g.length; i++) h = (Math.imul(h, 31) + m.g.charCodeAt(i)) | 0;
+  return String(h >>> 0);
+}
+function mineLevel(i) {
+  var m = mine[i], R = mulberry32(+mineKey(m)), cnt = {}, total = 0;
+  var grid = m.g.split('').map(function (ch) { var c = LETTERS.indexOf(ch); if (c >= 0) { cnt[c] = (cnt[c] || 0) + 1; total++; } return c; });
+  var sizes = total < 400 ? [10, 20, 20] : total < 900 ? [10, 20, 30, 30] : [20, 30, 40, 50, 50];
+  return { mine: true, index: i, key: mineKey(m), title: m.title, W: m.W, H: m.H, grid: grid,
+    pengs: makePengs(cnt, sizes, function (arr) { return arr[Math.floor(R() * arr.length)]; }) };
 }
 
 // ---------- game state ----------
@@ -330,9 +477,9 @@ var cv = document.getElementById('cv'), ctx = cv.getContext('2d');
 var fcv = document.createElement('canvas'), fctx = fcv.getContext('2d');   // the ice field is drawn once, then only changed cells
 var G = null, LY = null, paused = true, time = 0;
 
-function startLevel(n) {
-  save.cur = n; persist();
-  var lv = genLevel(n);
+function startLevel(n) {                  // a number, or a level object from mineLevel()
+  var lv = typeof n === 'object' ? n : genLevel(n);
+  if (!lv.mine) { save.cur = n; persist(); }
   G = {
     lv: lv, W: lv.W, H: lv.H, P: 2 * lv.W + 2 * lv.H,
     grid: lv.grid.slice(), ghost: {}, left: 0,
@@ -342,10 +489,13 @@ function startLevel(n) {
   G.grid.forEach(function (c) { if (c >= 0) G.left++; });
   for (var i = 0; i < NSLOTS; i++) G.slots.push(null);
   dealLanes();
-  document.getElementById('lvl').textContent = 'Уровень ' + n;
+  document.getElementById('lvl').textContent = levelName();
   layout();
   updateInfo();
 }
+
+function levelName() { return G.lv.mine ? G.lv.title : 'Уровень ' + G.lv.n; }
+function again() { startLevel(G.lv.mine ? G.lv : G.lv.n); resume(); }
 
 // The order of penguins is new on every attempt (Math.random, not the level seed).
 function dealLanes() {
@@ -518,7 +668,8 @@ function lose(p) {
 }
 function win() {
   var n = G.lv.n;
-  if (n >= save.max) save.max = n + 1;
+  if (G.lv.mine) { save.done = save.done || {}; save.done[G.lv.key] = 1; }
+  else if (n >= save.max) save.max = n + 1;
   persist();
   showWin();
 }
@@ -710,7 +861,7 @@ function render() {
   ctx.drawImage(fcv, 0, 0, fcv.width, fcv.height, 0, 0, w, h);
   for (var gk in G.ghost) drawBlock(ctx, +gk, G.ghost[gk]);
 
-  if (G.moves === 0 && G.lv.n <= 2) {
+  if (G.moves === 0 && !G.lv.mine && G.lv.n <= 2) {
     var cx = LY.fx + G.W * cs / 2, cy = LY.fy + G.H * cs / 2;
     ctx.fillStyle = 'rgba(22,50,79,.85)';
     rrect(ctx, LY.fx + 4, cy - 34, G.W * cs - 8, 68, 12); ctx.fill();
@@ -803,7 +954,7 @@ else cv.addEventListener('mousedown', onPointer);
 document.addEventListener('keydown', function (e) {
   if (e.key >= '1' && e.key <= '4') sendLane(+e.key - 1);
   else if (e.key === ' ' || e.key === 'Escape') { e.preventDefault(); if (paused) { if (G && G.state === 'play') resume(); } else showPause(); }
-  else if (e.key === 'r' || e.key === 'R' || e.key === 'к' || e.key === 'К') { if (G) { startLevel(G.lv.n); resume(); } }
+  else if (e.key === 'r' || e.key === 'R' || e.key === 'к' || e.key === 'К') { if (G) again(); }
 });
 
 // ---------- screens ----------
@@ -820,24 +971,34 @@ function show(html, handlers) {
 function resume() { ov.className = ''; paused = false; }
 
 function showMenu() {
-  show('<div class="big">🐧</div><h2>Снежки</h2><p>Уровень ' + save.cur + '</p>' +
+  show('<div class="big">🐧</div><h2>Снежки</h2><p>' + esc(G && G.state === 'play' && G.moves ? levelName() : 'Уровень ' + save.cur) + '</p>' +
     '<button class="btn main" id="b1">' + (G && G.state === 'play' && G.moves ? 'Продолжить' : 'Играть') + '</button>' +
-    '<button class="btn" id="b2">Уровни</button><button class="btn" id="b3">Настройки</button>' +
+    '<button class="btn" id="b2">Уровни</button><button class="btn" id="b5">Мои уровни</button><button class="btn" id="b3">Настройки</button>' +
     '<button class="btn" id="b4">Как играть</button>', {
-    b1: function () { if (!G || G.state !== 'play') startLevel(save.cur); resume(); },
+    b1: function () { if (!G || G.state !== 'play' || (G.lv.mine && !G.moves)) startLevel(save.cur); resume(); },
     b2: function () { showLevels(); },
+    b5: function () { showMine(true); },
     b3: function () { showSettings(showMenu); },
     b4: function () { showHelp(); }
   });
 }
 function showPause() {
   if (!G) return;
-  show('<h2>Пауза</h2><p>Уровень ' + G.lv.n + '</p><button class="btn main" id="b1">Продолжить</button>' +
+  show('<h2>Пауза</h2><p>' + esc(levelName()) + '</p><button class="btn main" id="b1">Продолжить</button>' +
     '<button class="btn" id="b2">Начать заново</button><button class="btn" id="b3">Меню</button>', {
-    b1: resume, b2: function () { startLevel(G.lv.n); resume(); }, b3: showMenu
+    b1: resume, b2: function () { again(); }, b3: showMenu
   });
 }
 function showWin() {
+  if (G.lv.mine) {
+    var nx = G.lv.index + 1, more = nx < mine.length;
+    show('<div class="big">🎉</div><h2>Пройдено!</h2><p>' + esc(G.lv.title) + '</p>' +
+      (more ? '<button class="btn main" id="b1">Дальше: ' + esc(mine[nx].title) + '</button>' : '') +
+      '<button class="btn" id="b2">Мои уровни</button>', {
+      b1: function () { startLevel(mineLevel(nx)); resume(); }, b2: function () { showMine(false); }
+    });
+    return;
+  }
   var n = G.lv.n;
   show('<div class="big">🎉</div><h2>Уровень ' + n + ' пройден!</h2><p>Все льдинки разбиты.</p>' +
     '<button class="btn main" id="b1">Уровень ' + (n + 1) + '</button><button class="btn" id="b2">Меню</button>', {
@@ -847,7 +1008,7 @@ function showWin() {
 function showLose() {
   show('<div class="big">🥶</div><h2>Нет места</h2><p>Все места ожидания заняты, а пингвину со снежками некуда встать.</p>' +
     '<button class="btn main" id="b1">Ещё раз</button><button class="btn" id="b2">Меню</button>', {
-    b1: function () { startLevel(G.lv.n); resume(); }, b2: showMenu
+    b1: function () { again(); }, b2: showMenu
   });
 }
 function showHelp() {
@@ -864,6 +1025,35 @@ function showSettings(back) {
     '<button class="btn main" id="b1">Готово</button>', { b1: back });
   Array.prototype.forEach.call(card.querySelectorAll('.chip'), function (b) {
     b.onclick = function () { save.speed = +b.getAttribute('data-s'); persist(); showSettings(back); };
+  });
+}
+function esc(t) { return String(t).replace(/[&<>"]/g, function (c) { return '&#' + c.charCodeAt(0) + ';'; }); }
+function thumb(m) {                       // small picture of a level
+  var c = document.createElement('canvas'), x = c.getContext('2d');
+  c.width = m.W; c.height = m.H;
+  for (var i = 0; i < m.g.length; i++) { var q = LETTERS.indexOf(m.g.charAt(i)); if (q >= 0) { x.fillStyle = PAL[q].c; x.fillRect(i % m.W, (i / m.W) | 0, 1, 1); } }
+  return c.toDataURL();
+}
+var mineAsk = 0;
+function showMine(refresh, note, errors) {
+  var ask = ++mineAsk, done = save.done || {};
+  show('<h2>Мои уровни</h2><p class="small">' + (refresh ? 'Проверяю, нет ли новых…' : esc(note || 'Всего: ' + mine.length)) + '</p>' +
+    (errors && errors.length ? '<p class="errs">' + errors.map(esc).join('<br>') + '</p>' : '') +
+    '<div class="mine">' + mine.map(function (m, i) {
+      return '<button data-i="' + i + '"><img alt="" src="' + thumb(m) + '"><span>' + esc(m.title) + '<small>' + m.W + '×' + m.H + (done[mineKey(m)] ? ' · пройден' : '') + '</small></span></button>';
+    }).join('') + '</div>' +
+    (refresh ? '' : '<button class="btn" id="b2">Проверить новые</button>') + '<button class="btn" id="b1">Назад</button>', {
+    b1: showMenu, b2: function () { showMine(true); }
+  });
+  Array.prototype.forEach.call(card.querySelectorAll('.mine button'), function (b) {
+    b.onclick = function () { mineAsk++; startLevel(mineLevel(+b.getAttribute('data-i'))); resume(); };
+  });
+  if (!refresh) return;
+  var still = function () { return ask === mineAsk && ov.className === 'on' && card.querySelector('.mine'); };
+  loadMine().then(function (errs) {
+    if (still()) showMine(false, mine.length ? '' : 'Пока пусто. Загрузите файл в папку levels на GitHub.', errs);
+  }, function () {
+    if (still()) showMine(false, 'Не удалось проверить новые: нет связи с сайтом.');
   });
 }
 var levelPage = -1;
@@ -887,7 +1077,7 @@ function showLevels() {
 
 document.getElementById('menuBtn').onclick = showMenu;
 document.getElementById('pauseBtn').onclick = function () { if (G && G.state === 'play') showPause(); };
-document.getElementById('restartBtn').onclick = function () { if (G) { startLevel(G.lv.n); resume(); } };
+document.getElementById('restartBtn').onclick = function () { if (G) again(); };
 
 document.addEventListener('visibilitychange', function () { if (document.hidden && !paused && G && G.state === 'play') showPause(); });
 window.addEventListener('blur', function () { if (!paused && G && G.state === 'play') showPause(); });
@@ -913,5 +1103,5 @@ requestAnimationFrame(frame);
 
 // for testing from the console
 window.__snezhki = { genLevel: genLevel, update: update, stepFx: stepFx, sendLane: sendLane, sendSlot: sendSlot, firstInLine: firstInLine,
-  resume: resume, get G() { return G; }, startLevel: startLevel, save: save };
+  resume: resume, get G() { return G; }, startLevel: startLevel, save: save, parseText: parseText, loadMine: loadMine, mineLevel: mineLevel, get mine() { return mine; } };
 })();

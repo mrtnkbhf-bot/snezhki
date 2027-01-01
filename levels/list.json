@@ -1,0 +1,4 @@
+---
+layout: null
+---
+{% assign sep = "" %}[{% for f in site.static_files %}{% if f.path contains "/levels/" %}{{ sep }}{{ f.path | remove_first: "/levels/" | jsonify }}{% assign sep = "," %}{% endif %}{% endfor %}]
