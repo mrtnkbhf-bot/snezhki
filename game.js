@@ -494,6 +494,16 @@ function startLevel(n) {                  // a number, or a level object from mi
   updateInfo();
 }
 
+// A random one of "my levels"; repeats are fine, but not the same level twice in a row.
+function startRandom() {
+  if (!mine.length) { showMine(true); return; }
+  var last = G && G.lv.mine ? G.lv.key : '', all = range(mine.length);
+  var left = all.filter(function (i) { return mineKey(mine[i]) !== last; });
+  if (!left.length) left = all;
+  var lv = mineLevel(left[Math.floor(Math.random() * left.length)]);
+  lv.random = true;
+  startLevel(lv); resume();
+}
 function levelName() { return G.lv.mine ? G.lv.title : 'Уровень ' + G.lv.n; }
 function again() { startLevel(G.lv.mine ? G.lv : G.lv.n); resume(); }
 
@@ -973,11 +983,13 @@ function resume() { ov.className = ''; paused = false; }
 function showMenu() {
   show('<div class="big">🐧</div><h2>Снежки</h2><p>' + esc(G && G.state === 'play' && G.moves ? levelName() : 'Уровень ' + save.cur) + '</p>' +
     '<button class="btn main" id="b1">' + (G && G.state === 'play' && G.moves ? 'Продолжить' : 'Играть') + '</button>' +
+    (mine.length ? '<button class="btn" id="b6">Мои вперемешку</button>' : '') +
     '<button class="btn" id="b2">Уровни</button><button class="btn" id="b5">Мои уровни</button><button class="btn" id="b3">Настройки</button>' +
     '<button class="btn" id="b4">Как играть</button>', {
     b1: function () { if (!G || G.state !== 'play' || (G.lv.mine && !G.moves)) startLevel(save.cur); resume(); },
     b2: function () { showLevels(); },
     b5: function () { showMine(true); },
+    b6: function () { startRandom(); loadMine().catch(function () {}); },   // newly uploaded levels join from the next one
     b3: function () { showSettings(showMenu); },
     b4: function () { showHelp(); }
   });
@@ -990,6 +1002,11 @@ function showPause() {
   });
 }
 function showWin() {
+  if (G.lv.random) {
+    show('<div class="big">🎉</div><h2>Пройдено!</h2><p>' + esc(G.lv.title) + '</p>' +
+      '<button class="btn main" id="b1">Следующий</button><button class="btn" id="b2">Меню</button>', { b1: startRandom, b2: showMenu });
+    return;
+  }
   if (G.lv.mine) {
     var nx = G.lv.index + 1, more = nx < mine.length;
     show('<div class="big">🎉</div><h2>Пройдено!</h2><p>' + esc(G.lv.title) + '</p>' +
@@ -1039,11 +1056,12 @@ function showMine(refresh, note, errors) {
   var ask = ++mineAsk, done = save.done || {};
   show('<h2>Мои уровни</h2><p class="small">' + (refresh ? 'Проверяю, нет ли новых…' : esc(note || 'Всего: ' + mine.length)) + '</p>' +
     (errors && errors.length ? '<p class="errs">' + errors.map(esc).join('<br>') + '</p>' : '') +
+    (mine.length ? '<button class="btn main" id="b3">Играть вперемешку</button>' : '') +
     '<div class="mine">' + mine.map(function (m, i) {
       return '<button data-i="' + i + '"><img alt="" src="' + thumb(m) + '"><span>' + esc(m.title) + '<small>' + m.W + '×' + m.H + (done[mineKey(m)] ? ' · пройден' : '') + '</small></span></button>';
     }).join('') + '</div>' +
     (refresh ? '' : '<button class="btn" id="b2">Проверить новые</button>') + '<button class="btn" id="b1">Назад</button>', {
-    b1: showMenu, b2: function () { showMine(true); }
+    b1: showMenu, b2: function () { showMine(true); }, b3: function () { mineAsk++; startRandom(); }
   });
   Array.prototype.forEach.call(card.querySelectorAll('.mine button'), function (b) {
     b.onclick = function () { mineAsk++; startLevel(mineLevel(+b.getAttribute('data-i'))); resume(); };
@@ -1103,5 +1121,5 @@ requestAnimationFrame(frame);
 
 // for testing from the console
 window.__snezhki = { genLevel: genLevel, update: update, stepFx: stepFx, sendLane: sendLane, sendSlot: sendSlot, firstInLine: firstInLine,
-  resume: resume, get G() { return G; }, startLevel: startLevel, save: save, parseText: parseText, loadMine: loadMine, mineLevel: mineLevel, get mine() { return mine; } };
+  resume: resume, get G() { return G; }, startLevel: startLevel, save: save, parseText: parseText, loadMine: loadMine, startRandom: startRandom, mineLevel: mineLevel, get mine() { return mine; } };
 })();
