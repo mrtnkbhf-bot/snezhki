@@ -490,7 +490,7 @@ function startLevel(n) {                  // a number, or a level object from mi
   G.grid.forEach(function (c) { if (c >= 0) G.left++; });
   for (var i = 0; i < NSLOTS; i++) G.slots.push(null);
   dealLanes();
-  document.getElementById('lvl').textContent = levelName();
+  document.getElementById('lvl').textContent = lv.mine ? '' : levelName();
   layout();
   updateInfo();
 }
@@ -512,7 +512,7 @@ function startRandom(other) {
   lv.random = true;
   startLevel(lv); resume();
 }
-function levelName() { return G.lv.mine ? G.lv.title : 'Уровень ' + G.lv.n; }
+function levelName() { return G.lv.mine ? 'Мой уровень' : 'Уровень ' + G.lv.n; }
 function again() { startLevel(G.lv.mine ? G.lv : G.lv.n); resume(); }
 
 // The order of penguins is new on every attempt (Math.random, not the level seed).
@@ -1024,14 +1024,14 @@ function showPause() {
 }
 function showWin() {
   if (G.lv.random) {
-    show('<div class="big">🎉</div><h2>Пройдено!</h2><p>' + esc(G.lv.title) + '</p>' +
+    show('<div class="big">🎉</div><h2>Пройдено!</h2><p>Все льдинки разбиты.</p>' +
       '<button class="btn main" id="b1">Следующий</button><button class="btn" id="b2">Меню</button>', { b1: startRandom, b2: showMenu });
     return;
   }
   if (G.lv.mine) {
-    var nx = G.lv.index + 1, more = nx < mine.length;
-    show('<div class="big">🎉</div><h2>Пройдено!</h2><p>' + esc(G.lv.title) + '</p>' +
-      (more ? '<button class="btn main" id="b1">Дальше: ' + esc(mine[nx].title) + '</button>' : '') +
+    var nx = mine.map(mineKey).indexOf(G.lv.key) + 1, more = nx < mine.length;
+    show('<div class="big">🎉</div><h2>Пройдено!</h2><p>Все льдинки разбиты.</p>' +
+      (more ? '<button class="btn main" id="b1">Следующий</button>' : '') +
       '<button class="btn" id="b2">Мои уровни</button>', {
       b1: function () { startLevel(mineLevel(nx)); resume(); }, b2: function () { showMine(false); }
     });
@@ -1091,28 +1091,46 @@ function thumb(m) {                       // small picture of a level
   for (var i = 0; i < m.g.length; i++) { var q = LETTERS.indexOf(m.g.charAt(i)); if (q >= 0) { x.fillStyle = PAL[q].c; x.fillRect(i % m.W, (i / m.W) | 0, 1, 1); } }
   return c.toDataURL();
 }
-var mineAsk = 0;
-function showMine(refresh, note, errors) {
-  var ask = ++mineAsk, done = save.done || {};
-  show('<h2>Мои уровни</h2><p class="small">' + (refresh ? 'Проверяю, нет ли новых…' : esc(note || 'Всего: ' + mine.length)) + '</p>' +
-    (errors && errors.length ? '<p class="errs">' + errors.map(esc).join('<br>') + '</p>' : '') +
+var minePage = -1;
+var mineNote = '', mineErrors = [], mineBusy = false;
+function showMine(refresh) {              // refresh: also look for new files; the page is redrawn when they arrive
+  if (refresh) checkMine();
+  var note = mineNote, errors = mineErrors, done = save.done || {}, keys = mine.map(mineKey), nDone = keys.filter(function (k) { return done[k]; }).length;
+  var cur = G && G.lv.mine && G.state === 'play' ? G.lv.key : save.rnd;        // the level being played
+  // 4 pictures in a row, as many rows as fit on the screen without scrolling
+  var per = 4 * clamp(Math.floor((ov.clientHeight || window.innerHeight) / 78 - 4.7), 2, 6), pages = Math.max(1, Math.ceil(mine.length / per));
+  if (minePage < 0) minePage = Math.floor(Math.max(0, keys.indexOf(cur)) / per);
+  minePage = clamp(minePage, 0, pages - 1);
+  var tiles = '';
+  for (var i = minePage * per; i < Math.min(mine.length, (minePage + 1) * per); i++) {
+    var ok = done[keys[i]];
+    tiles += '<button data-i="' + i + '" class="' + (keys[i] === cur ? 'cur' : '') + '" aria-label="Уровень ' + (i + 1) + (ok ? ', пройден' : '') + '">' +
+      '<img alt="" src="' + thumb(mine[i]) + '">' + (ok ? '<i>✓</i>' : '') + '</button>';
+  }
+  show('<h2>Мои уровни</h2><p class="small">' + esc(note || (mine.length || !mineBusy ? 'Пройдено: ' + nDone + ' из ' + mine.length : 'Загружаю…')) + '</p>' +
+    (errors.length ? '<p class="errs">' + errors.map(esc).join('<br>') + '</p>' : '') +
     (mine.length ? '<button class="btn main" id="b3">Играть вперемешку</button>' : '') +
-    '<div class="mine">' + mine.map(function (m, i) {
-      return '<button data-i="' + i + '"><img alt="" src="' + thumb(m) + '"><span>' + esc(m.title) + '<small>' + m.W + '×' + m.H + (done[mineKey(m)] ? ' · пройден' : '') + '</small></span></button>';
-    }).join('') + '</div>' +
-    (refresh ? '' : '<button class="btn" id="b2">Проверить новые</button>') + '<button class="btn" id="b1">Назад</button>', {
-    b1: showMenu, b2: function () { showMine(true); }, b3: function () { mineAsk++; startRandom(); }
+    '<div class="mine">' + tiles + '</div>' +
+    (pages > 1 ? '<div class="pager"><button id="pp" aria-label="Назад"' + (minePage === 0 ? ' disabled' : '') + '>‹</button><span>' + (minePage + 1) + ' из ' + pages +
+      '</span><button id="pn" aria-label="Вперёд"' + (minePage === pages - 1 ? ' disabled' : '') + '>›</button></div>' : '') +
+    (note || errors.length ? '<button class="btn" id="b2">Проверить ещё раз</button>' : '') + '<button class="btn" id="b1">Меню</button>', {
+    b1: showMenu, b2: function () { showMine(true); }, b3: function () { startRandom(); },
+    pp: function () { minePage--; showMine(false); }, pn: function () { minePage++; showMine(false); }
   });
   Array.prototype.forEach.call(card.querySelectorAll('.mine button'), function (b) {
-    b.onclick = function () { mineAsk++; startLevel(mineLevel(+b.getAttribute('data-i'))); resume(); };
+    b.onclick = function () { startLevel(mineLevel(+b.getAttribute('data-i'))); resume(); };
   });
-  if (!refresh) return;
-  var still = function () { return ask === mineAsk && ov.className === 'on' && card.querySelector('.mine'); };
-  loadMine().then(function (errs) {
-    if (still()) showMine(false, mine.length ? '' : 'Пока пусто. Загрузите файл в папку levels на GitHub.', errs);
-  }, function () {
-    if (still()) showMine(false, 'Не удалось проверить новые: нет связи с сайтом.');
-  });
+}
+function checkMine() {
+  mineNote = ''; mineErrors = [];
+  if (mineBusy) return;
+  mineBusy = true;
+  var end = function (note, errors) {
+    mineBusy = false; mineNote = note; mineErrors = errors;
+    if (ov.className === 'on' && card.querySelector('.mine')) showMine(false);
+  };
+  loadMine().then(function (errs) { end(mine.length ? '' : 'Пока пусто. Загрузите файл в папку levels на GitHub.', errs); },
+    function () { end('Не удалось проверить новые: нет связи с сайтом.', []); });
 }
 var levelPage = -1;
 function showLevels() {
