@@ -6,6 +6,7 @@
 var SAVE_KEY = 'snezhki-save';
 var SPEEDS = [0.85, 1.25];              // conveyor speed in "field sizes" per second (same feel on any field)
 var SPEED_NAMES = ['Обычно', 'Быстро'];
+var BLOCK_NAMES = ['Широкие', 'Тонкие', 'Нет'];   // save.blocks
 var FINAL_SPEED = 2.5;                  // when only a few penguins are left
 var NSLOTS = 5;                         // waiting spots
 var NLANES = 4;                         // queues
@@ -616,8 +617,9 @@ function update(dt) {
 
 function cellRect(k) {
   var x = k % G.W, y = (k / G.W) | 0, cs = LY.cs;
-  var x0 = Math.round(LY.fx + x * cs), y0 = Math.round(LY.fy + y * cs);
-  return { x: x0, y: y0, w: Math.round(LY.fx + (x + 1) * cs) - x0, h: Math.round(LY.fy + (y + 1) * cs) - y0 };
+  var R = LY.dpr, snap = function (v) { return Math.round(v * R) / R; };     // whole screen pixels, so no seams between blocks
+  var x0 = snap(LY.fx + x * cs), y0 = snap(LY.fy + y * cs);
+  return { x: x0, y: y0, w: snap(LY.fx + (x + 1) * cs) - x0, h: snap(LY.fy + (y + 1) * cs) - y0 };
 }
 
 function throwAt(p, i) {
@@ -717,7 +719,7 @@ function layout() {
   for (var j = 0; j < NLANES; j++) laneX.push(w / 2 + (j - (NLANES - 1) / 2) * lsp);
   var used = laneY + laneR * 7 + 40, extra = Math.max(0, h - used);
   fy += Math.round(extra * 0.35); slotY += extra * 0.55; laneY += extra * 0.7;
-  LY = { w: w, h: h, cs: cs, B: B, off: off, fx: fx, fy: fy, ss: ss, slotX: slotX, slotY: slotY, laneR: laneR, laneX: laneX, laneY: laneY,
+  LY = { w: w, h: h, dpr: dpr, cs: cs, B: B, off: off, fx: fx, fy: fy, ss: ss, slotX: slotX, slotY: slotY, laneR: laneR, laneX: laneX, laneY: laneY,
     lsp: lsp, pr: laneR /* conveyor hats: same size as in the queues */, span: (G.W + G.H) * cs / 2 };
   buildPath();
   drawField();
@@ -772,6 +774,17 @@ function ellipse(x, y, rx, ry, col) {
 
 function drawBlock(c, k, color) {
   var p = PAL[color], r = cellRect(k), x = r.x, y = r.y, w = r.w, h = r.h;
+  if (save.blocks) {                                    // 1: one-pixel gaps, 2: no gaps
+    var px = 1 / LY.dpr, gap = save.blocks === 1 ? px : 0, u = Math.max(1, Math.round(LY.cs / 14 * LY.dpr)) * px;
+    c.fillStyle = p.c; c.fillRect(x, y, w - gap, h - gap);
+    c.globalAlpha = gap ? 0.6 : 0.45;
+    c.fillStyle = p.d; c.fillRect(x, y + h - gap - u, w - gap, u);
+    if (!gap) c.fillRect(x + w - u, y, u, h - u);
+    c.globalAlpha = 0.6;
+    c.fillStyle = p.l; c.fillRect(x + u, y + u, w - gap - 2 * u, Math.max(u, h * 0.16));
+    c.globalAlpha = 1;
+    return;
+  }
   if (LY.cs < 11) {                                     // small cells: simple and fast
     c.fillStyle = p.d; c.fillRect(x + 0.5, y + 0.5, w - 1, h - 1);
     c.fillStyle = p.c; c.fillRect(x + 0.5, y + 0.5, w - 1, h - 1.6);
@@ -1037,12 +1050,30 @@ function showHelp() {
     '<button class="btn main" id="b1">Понятно</button>', { b1: showMenu });
 }
 function showSettings(back) {
-  var chips = SPEED_NAMES.map(function (nm, i) { return '<button class="chip' + (save.speed === i ? ' on' : '') + '" data-s="' + i + '">' + nm + '</button>'; }).join('');
-  show('<h2>Настройки</h2><p>Скорость конвейера</p><div class="chips">' + chips + '</div>' +
-    '<button class="btn main" id="b1">Готово</button>', { b1: back });
+  var chips = function (names, key) {
+    return '<div class="chips">' + names.map(function (nm, i) {
+      return '<button class="chip' + ((save[key] || 0) === i ? ' on' : '') + '" data-k="' + key + '" data-s="' + i + '">' + nm + '</button>';
+    }).join('') + '</div>';
+  };
+  show('<h2>Настройки</h2><p>Скорость конвейера</p>' + chips(SPEED_NAMES, 'speed') + '<p>Щели между льдинками</p>' + chips(BLOCK_NAMES, 'blocks') +
+    '<canvas id="bprev" style="display:block;margin:10px auto 14px"></canvas><button class="btn main" id="b1">Готово</button>', { b1: back });
   Array.prototype.forEach.call(card.querySelectorAll('.chip'), function (b) {
-    b.onclick = function () { save.speed = +b.getAttribute('data-s'); persist(); showSettings(back); };
+    b.onclick = function () { save[b.getAttribute('data-k')] = +b.getAttribute('data-s'); persist(); if (G) drawField(); showSettings(back); };
   });
+  blockPreview(document.getElementById('bprev'));
+}
+function blockPreview(el) {               // a piece of a field in the chosen style, drawn by the game itself
+  var n = 24, m = 9, cs = 8, g0 = G, l0 = LY, R = window.devicePixelRatio || 1, c = el.getContext('2d');
+  el.width = Math.round(n * cs * R); el.height = Math.round(m * cs * R);
+  el.style.width = n * cs + 'px'; el.style.height = m * cs + 'px'; el.style.background = '#3e454e';
+  c.setTransform(R, 0, 0, R, 0, 0);
+  G = { W: n }; LY = { fx: 0, fy: 0, cs: cs, dpr: R };
+  try {
+    for (var k = 0; k < n * m; k++) {
+      var x = k % n, y = (k / n) | 0, d = Math.abs(x - 11.5) / 2 + Math.abs(y - 4);
+      drawBlock(c, k, d < 2 ? 3 : d < 4 ? 0 : y > 6 ? 2 : x < 4 ? 8 : 14);
+    }
+  } finally { G = g0; LY = l0; }
 }
 function esc(t) { return String(t).replace(/[&<>"]/g, function (c) { return '&#' + c.charCodeAt(0) + ';'; }); }
 function thumb(m) {                       // small picture of a level
