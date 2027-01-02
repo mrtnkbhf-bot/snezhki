@@ -495,20 +495,41 @@ function startLevel(n) {                  // a number, or a level object from mi
   updateInfo();
 }
 
-// A random one of "my levels"; repeats are fine, but not the same level twice in a row.
+// Statistics: save.st[key] = [rounds played, rounds won]. A round counts from its first penguin.
+function statKey(lv) { return lv.mine ? lv.key : 'L' + lv.n; }      // keys of "my levels" are plain numbers
+function countRound(k) {                  // k: 0 played, 1 won
+  var key = statKey(G.lv), st = save.st = save.st || {};
+  st[key] = st[key] || [0, 0]; st[key][k]++; persist();
+}
+function statLine() {
+  var q = (save.st || {})[statKey(G.lv)] || [0, 0];
+  return '<p class="small">Этот уровень: сыграно ' + q[0] + ', выиграно ' + q[1] + '</p>';
+}
+
+// "My levels" in random order, in circles: save.seen holds the levels already given in this circle,
+// so nothing repeats until all have been played. Newly uploaded levels join the current circle.
 // The level stays (save.rnd) until it is won or the player asks for another one.
+function seenLevels() {                   // the first circle skips what was won before circles existed
+  if (!save.seen) { save.seen = {}; for (var k in save.done || {}) save.seen[k] = 1; }
+  return save.seen;
+}
+function leftInCircle() { var s = seenLevels(); return mine.filter(function (m) { return !s[mineKey(m)]; }).length; }
 function startRandom(other) {
   if (!mine.length) { showMine(true); return; }
   var keys = mine.map(mineKey), i = other === true ? -1 : keys.indexOf(save.rnd);
   if (i >= 0 && G && G.lv.random && G.lv.key === save.rnd && G.state === 'play') { resume(); return; }   // still being played
   if (i < 0) {
     var last = G && G.lv.mine ? G.lv.key : '', all = range(mine.length);
-    var left = all.filter(function (q) { return keys[q] !== last && keys[q] !== save.rnd; });
-    if (!left.length) left = all;
+    var seen = seenLevels(), left = all.filter(function (q) { return !seen[keys[q]] && keys[q] !== save.rnd; });
+    if (!left.length) {                   // a new circle; it does not begin with the level just played
+      save.seen = {};
+      left = all.filter(function (q) { return keys[q] !== last && keys[q] !== save.rnd; });
+      if (!left.length) left = all;
+    }
     i = left[Math.floor(Math.random() * left.length)];
   }
   var lv = mineLevel(i);
-  save.rnd = keys[i]; persist();
+  save.rnd = keys[i]; seenLevels()[keys[i]] = 1; persist();
   lv.random = true;
   startLevel(lv); resume();
 }
@@ -582,7 +603,7 @@ function sendSlot(si) {
 function enter(p) {
   p.u = 0; p.next = 0; p.shake = 0; p.pop = 0;
   if (!G.pending.length && entryFree()) G.belt.push(p); else G.pending.push(p);
-  G.moves++;
+  if (++G.moves === 1) countRound(0);
   updateInfo();
 }
 
@@ -687,9 +708,9 @@ function lose(p) {
 }
 function win() {
   var n = G.lv.n;
-  if (G.lv.mine) { save.done = save.done || {}; save.done[G.lv.key] = 1; if (save.rnd === G.lv.key) save.rnd = ''; }
+  if (G.lv.mine) { save.done = save.done || {}; save.done[G.lv.key] = 1; seenLevels()[G.lv.key] = 1; if (save.rnd === G.lv.key) save.rnd = ''; }
   else if (n >= save.max) save.max = n + 1;
-  persist();
+  countRound(1);
   showWin();
 }
 
@@ -1017,20 +1038,22 @@ function showMenu() {
 function otherBtn() { return G.lv.random && mine.length > 1 ? '<button class="btn" id="b9">Другой уровень</button>' : ''; }
 function showPause() {
   if (!G) return;
-  show('<h2>Пауза</h2><p>' + esc(levelName()) + '</p><button class="btn main" id="b1">Продолжить</button>' +
+  show('<h2>Пауза</h2><p>' + esc(levelName()) + '</p>' + statLine() + '<button class="btn main" id="b1">Продолжить</button>' +
     '<button class="btn" id="b2">Начать заново</button>' + otherBtn() + '<button class="btn" id="b3">Меню</button>', {
     b9: function () { startRandom(true); }, b1: resume, b2: function () { again(); }, b3: showMenu
   });
 }
 function showWin() {
   if (G.lv.random) {
-    show('<div class="big">🎉</div><h2>Пройдено!</h2><p>Все льдинки разбиты.</p>' +
+    var rest = leftInCircle();
+    show('<div class="big">🎉</div><h2>Пройдено!</h2>' + statLine() +
+      '<p>' + (rest ? 'До конца круга осталось уровней: ' + rest : 'Круг закончен, все уровни сыграны! Дальше начнётся новый.') + '</p>' +
       '<button class="btn main" id="b1">Следующий</button><button class="btn" id="b2">Меню</button>', { b1: startRandom, b2: showMenu });
     return;
   }
   if (G.lv.mine) {
     var nx = mine.map(mineKey).indexOf(G.lv.key) + 1, more = nx < mine.length;
-    show('<div class="big">🎉</div><h2>Пройдено!</h2><p>Все льдинки разбиты.</p>' +
+    show('<div class="big">🎉</div><h2>Пройдено!</h2><p>Все льдинки разбиты.</p>' + statLine() +
       (more ? '<button class="btn main" id="b1">Следующий</button>' : '') +
       '<button class="btn" id="b2">Мои уровни</button>', {
       b1: function () { startLevel(mineLevel(nx)); resume(); }, b2: function () { showMine(false); }
@@ -1038,13 +1061,13 @@ function showWin() {
     return;
   }
   var n = G.lv.n;
-  show('<div class="big">🎉</div><h2>Уровень ' + n + ' пройден!</h2><p>Все льдинки разбиты.</p>' +
+  show('<div class="big">🎉</div><h2>Уровень ' + n + ' пройден!</h2><p>Все льдинки разбиты.</p>' + statLine() +
     '<button class="btn main" id="b1">Уровень ' + (n + 1) + '</button><button class="btn" id="b2">Меню</button>', {
     b1: function () { startLevel(n + 1); resume(); }, b2: showMenu
   });
 }
 function showLose() {
-  show('<div class="big">🥶</div><h2>Нет места</h2><p>Все места ожидания заняты, а пингвину со снежками некуда встать.</p>' +
+  show('<div class="big">🥶</div><h2>Нет места</h2><p>Все места ожидания заняты, а пингвину со снежками некуда встать.</p>' + statLine() +
     '<button class="btn main" id="b1">Ещё раз</button>' + otherBtn() + '<button class="btn" id="b2">Меню</button>', {
     b9: function () { startRandom(true); },
     b1: function () { again(); }, b2: showMenu
@@ -1098,16 +1121,18 @@ function showMine(refresh) {              // refresh: also look for new files; t
   var note = mineNote, errors = mineErrors, done = save.done || {}, keys = mine.map(mineKey), nDone = keys.filter(function (k) { return done[k]; }).length;
   var cur = G && G.lv.mine && G.state === 'play' ? G.lv.key : save.rnd;        // the level being played
   // 4 pictures in a row, as many rows as fit on the screen without scrolling
-  var per = 4 * clamp(Math.floor((ov.clientHeight || window.innerHeight) / 78 - 4.7), 2, 6), pages = Math.max(1, Math.ceil(mine.length / per));
+  var per = 4 * clamp(Math.floor((ov.clientHeight || window.innerHeight) / 90 - 4.5), 2, 6), pages = Math.max(1, Math.ceil(mine.length / per));
   if (minePage < 0) minePage = Math.floor(Math.max(0, keys.indexOf(cur)) / per);
   minePage = clamp(minePage, 0, pages - 1);
-  var tiles = '';
+  var tiles = '', st = save.st || {}, sum = [0, 0];
+  keys.forEach(function (k, i) { if (st[k] && keys.indexOf(k) === i) { sum[0] += st[k][0]; sum[1] += st[k][1]; } });
   for (var i = minePage * per; i < Math.min(mine.length, (minePage + 1) * per); i++) {
-    var ok = done[keys[i]];
-    tiles += '<button data-i="' + i + '" class="' + (keys[i] === cur ? 'cur' : '') + '" aria-label="Уровень ' + (i + 1) + (ok ? ', пройден' : '') + '">' +
-      '<img alt="" src="' + thumb(mine[i]) + '">' + (ok ? '<i>✓</i>' : '') + '</button>';
+    var ok = done[keys[i]], q = st[keys[i]];
+    tiles += '<button data-i="' + i + '" class="' + (keys[i] === cur ? 'cur' : '') + '" aria-label="Уровень ' + (i + 1) + (ok ? ', пройден' : '') + (q ? ', выиграно ' + q[1] + ' из ' + q[0] : '') + '">' +
+      '<span><img alt="" src="' + thumb(mine[i]) + '">' + (ok ? '<i>✓</i>' : '') + '</span><b>' + (q ? q[1] + ' / ' + q[0] : '–') + '</b></button>';
   }
-  show('<h2>Мои уровни</h2><p class="small">' + esc(note || (mine.length || !mineBusy ? 'Пройдено: ' + nDone + ' из ' + mine.length : 'Загружаю…')) + '</p>' +
+  show('<h2>Мои уровни</h2><p class="small">' + esc(note || (mine.length || !mineBusy ? 'Пройдено: ' + nDone + ' из ' + mine.length : 'Загружаю…')) +
+    (mine.length ? '<br>Раундов: выиграно ' + sum[1] + ' / сыграно ' + sum[0] : '') + '</p>' +
     (errors.length ? '<p class="errs">' + errors.map(esc).join('<br>') + '</p>' : '') +
     (mine.length ? '<button class="btn main" id="b3">Играть вперемешку</button>' : '') +
     '<div class="mine">' + tiles + '</div>' +
